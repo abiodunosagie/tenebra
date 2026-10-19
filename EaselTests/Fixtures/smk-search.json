@@ -1,0 +1,110 @@
+{
+ "found": 76,
+ "items": [
+  {
+   "object_number": "KMS9216",
+   "titles": [
+    {
+     "title": "Landskab",
+     "type": "museumstitel"
+    }
+   ],
+   "production": [
+    {
+     "creator": "Hammersh\u00f8i, Svend"
+    }
+   ],
+   "image_native": "https://api.smk.dk/api/v1/download/W3siaW1nX3VybCI6Imh0dHBzOi8vaWlwLnNtay5kay9paWlmL2pwMi96azUxdm44NWJfa21zOTIxNi50aWYuanAyL2Z1bGwvZnVsbC8wL25hdGl2ZS5qcGciLCJwdWJsaWNfZG9tYWluIjp0cnVlLCJvYmplY3RfbnVtYmVyIjoiS01TOTIxNiIsIm51bSI6IiJ9XQ==/KMS9216.jpg",
+   "image_width": 8012,
+   "image_height": 6591,
+   "public_domain": true,
+   "rights": "https://creativecommons.org/publicdomain/mark/1.0/",
+   "frontend_url": "https://open.smk.dk/artwork/image/KMS9216",
+   "image_iiif_id": "https://iip.smk.dk/iiif/jp2/zk51vn85b_kms9216.tif.jp2",
+   "object_names": [
+    {
+     "name": "Painting"
+    }
+   ],
+   "production_date": [
+    {
+     "start": "1902-01-01T00:00:00.000Z",
+     "end": "1903-12-31T00:00:00.000Z",
+     "period": "1902-1903"
+    }
+   ],
+   "image_thumbnail": "https://iip-thumb.smk.dk/iiif/jp2/zk51vn85b_kms9216.tif.jp2/full/!1024,/0/default.jpg"
+  },
+  {
+   "object_number": "KKS21235",
+   "titles": [
+    {
+     "title": "Oak Trees",
+     "language": "engelsk"
+    }
+   ],
+   "production": [
+    {
+     "creator": "Hammersh\u00f8i, Vilhelm"
+    },
+    {
+     "creator": "Hammersh\u00f8i, Svend"
+    }
+   ],
+   "image_native": "https://api.smk.dk/api/v1/download/W3siaW1nX3VybCI6Imh0dHBzOi8vaWlwLnNtay5kay9paWlmL2pwMi92ZDY2dzI4MTdfS0tTMjEyMzUudGlmLnJlY29uc3RydWN0ZWQudGlmLmpwMi9mdWxsL2Z1bGwvMC9uYXRpdmUuanBnIiwicHVibGljX2RvbWFpbiI6dHJ1ZSwib2JqZWN0X251bWJlciI6IktLUzIxMjM1IiwibnVtIjoiIn1d/KKS21235.jpg",
+   "image_width": 6844,
+   "image_height": 5395,
+   "public_domain": true,
+   "rights": "https://creativecommons.org/publicdomain/mark/1.0/",
+   "frontend_url": "https://open.smk.dk/artwork/image/KKS21235",
+   "image_iiif_id": "https://iip.smk.dk/iiif/jp2/vd66w2817_KKS21235.tif.reconstructed.tif.jp2",
+   "object_names": [
+    {
+     "name": "Drawing"
+    }
+   ],
+   "production_date": [
+    {
+     "start": "1899-01-01T00:00:00.000Z",
+     "end": "1902-12-31T00:00:00.000Z",
+     "period": "1899-1902"
+    }
+   ],
+   "image_thumbnail": "https://iip-thumb.smk.dk/iiif/jp2/vd66w2817_KKS21235.tif.reconstructed.tif.jp2/full/!1024,/0/default.jpg"
+  },
+  {
+   "object_number": "KMS6692",
+   "titles": [
+    {
+     "title": "Self-Portrait",
+     "language": "engelsk"
+    }
+   ],
+   "production": [
+    {
+     "creator": "Hammersh\u00f8i, Vilhelm"
+    }
+   ],
+   "image_native": "https://api.smk.dk/api/v1/download/W3siaW1nX3VybCI6Imh0dHBzOi8vaWlwLnNtay5kay9paWlmL2pwMi8yajYyczc4OXdfS01TNjY5Mi50aWYucmVjb25zdHJ1Y3RlZC50aWYuanAyL2Z1bGwvZnVsbC8wL25hdGl2ZS5qcGciLCJwdWJsaWNfZG9tYWluIjp0cnVlLCJvYmplY3RfbnVtYmVyIjoiS01TNjY5MiIsIm51bSI6IiJ9XQ==/KMS6692.jpg",
+   "image_width": 2808,
+   "image_height": 3764,
+   "public_domain": true,
+   "rights": "https://creativecommons.org/publicdomain/mark/1.0/",
+   "frontend_url": "https://open.smk.dk/artwork/image/KMS6692",
+   "image_iiif_id": "https://iip.smk.dk/iiif/jp2/2j62s789w_KMS6692.tif.reconstructed.tif.jp2",
+   "object_names": [
+    {
+     "name": "Painting"
+    }
+   ],
+   "production_date": [
+    {
+     "start": "1890-01-01T00:00:00.000Z",
+     "end": "1890-12-31T00:00:00.000Z",
+     "period": "1890"
+    }
+   ],
+   "image_thumbnail": "https://iip-thumb.smk.dk/iiif/jp2/2j62s789w_KMS6692.tif.reconstructed.tif.jp2/full/!1024,/0/default.jpg"
+  }
+ ]
+}

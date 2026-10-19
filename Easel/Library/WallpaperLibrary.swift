@@ -68,11 +68,16 @@ struct WallpaperLibrary: Sendable {
     url(of: wallpaper, path: dark ? wallpaper.dark : wallpaper.light)
   }
 
-  // Removes the scratch folders a dynamic file build leaves when Easel quits part way.
+  // Removes the scratch folders a dynamic file build or an art download leaves when Easel
+  // quits part way: in the library itself and inside each wallpaper folder.
   func removeScratchFolders() {
     let folders = (try? FileManager.default.contentsOfDirectory(
       at: root, includingPropertiesForKeys: nil, options: [])) ?? []
     for folder in folders {
+      if folder.lastPathComponent.hasPrefix(DynamicHEIC.scratchPrefix) {
+        try? FileManager.default.removeItem(at: folder)
+        continue
+      }
       let items = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
       for item in items where item.hasPrefix(DynamicHEIC.scratchPrefix) {
         try? FileManager.default.removeItem(at: folder.appending(path: item))

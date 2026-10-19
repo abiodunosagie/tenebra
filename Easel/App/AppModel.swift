@@ -11,6 +11,7 @@ final class AppModel {
     static let rotation = "rotation"
     static let changesDaily = "changesDaily"
     static let followMode = "followMode"
+    static let lastArtRun = "lastArtRun"
     static let askedForLogin = "askedForLogin"
   }
 
@@ -21,6 +22,7 @@ final class AppModel {
 
   private(set) var wallpapers: [Wallpaper] = []
   private(set) var isImporting = false
+  private(set) var isFindingArt = false
   // One-off status line for the menu (import result, an error); cleared when the menu closes.
   private(set) var message: String?
   private var state = RotationState()
@@ -56,6 +58,11 @@ final class AppModel {
     return "changes with \(mode.phrase)"
   }
 
+  // Who made the picture showing now, for art from the museums.
+  var currentCredit: Credit? {
+    current?.credits.map { isDark ? $0.dark : $0.light }
+  }
+
   func canFollowSun(_ wallpaper: Wallpaper) -> Bool {
     dynamicFiles.mode(for: wallpaper, preferred: .sun) == .sun
   }
@@ -81,6 +88,7 @@ final class AppModel {
     tick()
     // Every launch picks up scenes 24 Hour Wallpaper downloaded since.
     runImport(announce: .newScenesOnly)
+    topUpArt()
   }
 
   // MARK: Rotation
@@ -170,6 +178,58 @@ final class AppModel {
     }
   }
 
+  // MARK: Art
+
+  // The library keeps at least this many art pairs; below it Easel fetches more on its own.
+  static let artTarget = 24
+  static let artPairsPerRun = 4
+  // Automatic runs wait this long after the last one, so a source that yields nothing is not
+  // asked again on every wake.
+  static let artRunInterval: TimeInterval = 6 * 60 * 60
+
+  var artCount: Int { wallpapers.filter { $0.credits != nil }.count }
+
+  func addArtNow() {
+    findArt(announce: true)
+  }
+
+  private func topUpArt() {
+    let last = defaults.object(forKey: Key.lastArtRun) as? Date ?? .distantPast
+    guard artCount < Self.artTarget, Date.now.timeIntervalSince(last) >= Self.artRunInterval else { return }
+    findArt(announce: false)
+  }
+
+  private func findArt(announce: Bool) {
+    guard !isFindingArt else { return }
+    isFindingArt = true
+    defaults.set(Date.now, forKey: Key.lastArtRun)
+    if announce { message = "Looking for art…" }
+    let ledger = ArtLedger.standard
+    let collection = ledger.takeNextCollection(from: ArtCollection.all)
+    let discovery = ArtDiscovery(fetcher: WebFetcher(), library: library, ledger: ledger, screen: Self.largestScreen())
+    Task {
+      let outcome = await Task.detached(priority: .utility) {
+        await discovery.run(collection: collection, pairs: Self.artPairsPerRun)
+      }.value
+      isFindingArt = false
+      if outcome.added > 0 {
+        message = "Added \(outcome.added) art pair\(outcome.added == 1 ? "" : "s") from \(outcome.collection)"
+      } else if announce {
+        message = "No new art in \(outcome.collection) this time"
+      }
+      tick()
+    }
+  }
+
+  // Each screen's size in pixels, the largest width and height across them.
+  private static func largestScreen() -> CGSize {
+    NSScreen.screens.reduce(CGSize(width: 1, height: 1)) { size, screen in
+      let scale = screen.backingScaleFactor
+      return CGSize(width: max(size.width, screen.frame.width * scale),
+                    height: max(size.height, screen.frame.height * scale))
+    }
+  }
+
   // MARK: Import
 
   enum ImportAnnouncement { case everything, newScenesOnly }
@@ -238,7 +298,12 @@ final class AppModel {
     let workspace = NSWorkspace.shared.notificationCenter
     let center = NotificationCenter.default
     let reapply: @Sendable (Notification) -> Void = { [weak self] _ in Task { @MainActor in self?.apply() } }
-    let check: @Sendable (Notification) -> Void = { [weak self] _ in Task { @MainActor in self?.tick() } }
+    let check: @Sendable (Notification) -> Void = { [weak self] _ in
+      Task { @MainActor in
+        self?.tick()
+        self?.topUpArt()
+      }
+    }
     observers = [
       workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: reapply),
       workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: check),

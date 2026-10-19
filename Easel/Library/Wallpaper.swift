@@ -11,6 +11,13 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
   // The full day of frames, in time order, when the source has them (24 Hour Wallpaper
   // scenes). Needed to follow the sun; wallpapers without frames follow light and dark mode.
   var frames: [Frame]?
+  // Who made the light and dark pictures, for art from the museums.
+  var credits: Credits?
+
+  struct Credits: Codable, Equatable, Sendable {
+    let light: Credit
+    let dark: Credit
+  }
 
   struct Frame: Codable, Equatable, Sendable {
     let path: String
