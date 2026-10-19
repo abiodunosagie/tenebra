@@ -36,7 +36,10 @@ final class AppModel {
 
   var changesDaily: Bool { defaults.object(forKey: Key.changesDaily) as? Bool ?? true }
 
-  var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+  // Registered with macOS, whether or not the owner has approved it yet.
+  var opensAtLogin: Bool { [.enabled, .requiresApproval].contains(SMAppService.mainApp.status) }
+
+  var loginNeedsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
 
   func start() {
     loadState()
@@ -126,8 +129,10 @@ final class AppModel {
 
   // MARK: Login
 
+  // Returns whether macOS took the request. Settings only opens for approval when the owner
+  // clicked the toggle; the automatic first-launch request never pops it open by itself.
   @discardableResult
-  func setOpensAtLogin(_ enabled: Bool) -> Bool {
+  func setOpensAtLogin(_ enabled: Bool, userInitiated: Bool = true) -> Bool {
     do {
       if enabled {
         try SMAppService.mainApp.register()
@@ -140,22 +145,21 @@ final class AppModel {
       return false
     }
     // macOS can accept the item but hold it until the owner approves it in System Settings.
-    if enabled, SMAppService.mainApp.status == .requiresApproval {
+    if enabled, loginNeedsApproval {
       message = "Approve Easel in System Settings > General > Login Items."
-      SMAppService.openSystemSettingsLoginItems()
-      return false
+      if userInitiated { SMAppService.openSystemSettingsLoginItems() }
     }
     return true
   }
 
-  // Opening at login is the default, set on the first launch from /Applications and retried
-  // until macOS accepts it. After that the menu toggle is the owner's choice and is never overridden.
+  // Opening at login is the default, requested on the first launch from /Applications and retried
+  // only if macOS refused the request. After that the menu toggle is the owner's choice.
   private func registerForLoginOnce() {
     guard !defaults.bool(forKey: Key.askedForLogin),
           Bundle.main.bundleURL.path.hasPrefix("/Applications/")
     else { return }
     // Already on (the owner turned it on in System Settings): register() would throw.
-    if opensAtLogin || setOpensAtLogin(true) {
+    if opensAtLogin || setOpensAtLogin(true, userInitiated: false) {
       defaults.set(true, forKey: Key.askedForLogin)
     }
   }

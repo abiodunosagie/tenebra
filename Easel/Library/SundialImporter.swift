@@ -30,6 +30,7 @@ struct SundialImporter: Sendable {
     // The status line shown in the menu after an import.
     var text: String {
       if self == ImportSummary() { return "No \(SundialImporter.sourceName) scenes found" }
+      if imported == 0, failed == 0 { return "All \(skipped) scenes already in library" }
       var parts = ["Imported \(imported) scene\(imported == 1 ? "" : "s")"]
       if skipped > 0 { parts.append("\(skipped) already in library") }
       if failed > 0 { parts.append("\(failed) failed") }

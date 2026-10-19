@@ -31,19 +31,19 @@ struct WallpaperLibrary: Sendable {
         guard let data = try? Data(contentsOf: folder.appending(path: Self.metaFile)),
               let wallpaper = try? decoder.decode(Wallpaper.self, from: data),
               wallpaper.id == folder.lastPathComponent,
-              isInside(self.folder(for: wallpaper.id), url(of: wallpaper, dark: false)),
-              isInside(self.folder(for: wallpaper.id), url(of: wallpaper, dark: true)),
-              FileManager.default.fileExists(atPath: url(of: wallpaper, dark: false).path),
-              FileManager.default.fileExists(atPath: url(of: wallpaper, dark: true).path)
+              [false, true].allSatisfy({ imageIsUsable(url(of: wallpaper, dark: $0), in: folder) })
         else { return nil }
         return wallpaper
       }
       .sorted { $0.id < $1.id }
   }
 
-  // meta.json paths must stay inside the wallpaper's folder ("../" is rejected).
-  private func isInside(_ folder: URL, _ file: URL) -> Bool {
-    file.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
+  // An image must exist and stay inside its wallpaper's folder once "../" and symlinks are
+  // resolved, so a hand-edited meta.json can't point the desktop at an arbitrary file.
+  private func imageIsUsable(_ file: URL, in folder: URL) -> Bool {
+    let resolved = file.resolvingSymlinksInPath().path
+    return resolved.hasPrefix(folder.resolvingSymlinksInPath().path + "/")
+      && FileManager.default.fileExists(atPath: resolved)
   }
 
   func url(of wallpaper: Wallpaper, dark: Bool) -> URL {

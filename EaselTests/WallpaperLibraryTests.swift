@@ -66,4 +66,15 @@ final class WallpaperLibraryTests: XCTestCase {
     try add("a", dark: "../outside.heic")
     XCTAssertEqual(library.load(), [])
   }
+
+  func testRejectsSymlinkPointingOutside() throws {
+    let outside = library.root.deletingLastPathComponent().appending(path: "outside-\(UUID().uuidString).heic")
+    try Data().write(to: outside)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    try add("a")
+    let dark = library.folder(for: "a").appending(path: "dark.heic")
+    try FileManager.default.removeItem(at: dark)
+    try FileManager.default.createSymbolicLink(at: dark, withDestinationURL: outside)
+    XCTAssertEqual(library.load(), [])
+  }
 }

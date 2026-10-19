@@ -111,6 +111,6 @@ final class SundialImporterTests: XCTestCase {
     XCTAssertEqual(Summary().text, "No 24 Hour Wallpaper scenes found")
     XCTAssertEqual(Summary(imported: 1).text, "Imported 1 scene")
     XCTAssertEqual(Summary(imported: 3, skipped: 2, failed: 1).text, "Imported 3 scenes, 2 already in library, 1 failed")
-    XCTAssertEqual(Summary(skipped: 9).text, "Imported 0 scenes, 9 already in library")
+    XCTAssertEqual(Summary(skipped: 9).text, "All 9 scenes already in library")
   }
 }

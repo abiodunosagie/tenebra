@@ -25,6 +25,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     menu.removeAllItems()
     // Re-reads the library and fixes the desktop if a wallpaper was removed by hand.
     model.tick()
+    shownMessage = model.message
     addHeader(to: menu)
     menu.addItem(.separator())
     addControls(to: menu)
@@ -46,7 +47,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     } else {
       menu.addItem(label(model.isImporting ? "Building your library…" : "No wallpapers yet", bold: true))
     }
-    shownMessage = model.message
     if let message = shownMessage {
       menu.addItem(label(message))
     }
@@ -71,7 +71,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   }
 
   private func addSystem(to menu: NSMenu) {
-    menu.addItem(toggle("Open at Login", on: model.opensAtLogin) { [model] in
+    let login = model.loginNeedsApproval ? "Open at Login (needs approval)" : "Open at Login"
+    menu.addItem(toggle(login, on: model.opensAtLogin) { [model] in
       model.setOpensAtLogin(!model.opensAtLogin)
     })
     menu.addItem(.separator())
