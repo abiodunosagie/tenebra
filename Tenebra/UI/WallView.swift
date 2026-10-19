@@ -135,6 +135,13 @@ struct WallView: View {
         // Secondary actions, quieter, on their own line.
         HStack(spacing: 16) {
           Spacer(minLength: 0)
+          if !wallpaper.isVideo {
+            Button("Look Closer") {
+              let credit = wallpaper.credit(dark: dark)
+              LookCloser.show(wallpaper, credit: credit, picture: model.library.url(of: wallpaper, prefersDark: dark))
+            }
+            .buttonStyle(.borderless)
+          }
           if let phoneFile {
             // macOS's own share menu: AirDrop to the iPhone, Messages, Photos, and so on.
             ShareLink(item: phoneFile) { Text("Send to iPhone…") }
