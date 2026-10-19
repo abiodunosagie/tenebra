@@ -14,7 +14,11 @@ enum PlacardWriter {
 
   static func update(_ wallpaper: Wallpaper, image: URL, credit: Credit?) {
     let key = "\(wallpaper.id)|\(image.path)"
-    guard key != written, let folder = Placard.folder else { return }
+    guard key != written else { return }
+    guard let folder = Placard.folder else {
+      Logger.app.error("The widget's shared folder isn't available; check the app group entitlement")
+      return
+    }
     written = key
     let placard = Placard(
       wallpaperID: wallpaper.id,
@@ -27,6 +31,7 @@ enum PlacardWriter {
       await previous?.value
       let saved = await Task.detached(priority: .utility) { write(placard, image: image, to: folder) }.value
       if saved {
+        Logger.app.notice("Widget placard written for \(placard.wallpaperID, privacy: .public)")
         WidgetCenter.shared.reloadAllTimelines()
       } else if written == key {
         written = nil
