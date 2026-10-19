@@ -76,9 +76,13 @@ struct SundialImporter: Sendable {
   // Scenes imported before frames were recorded get them from the copy already in the library.
   // Only the frames are added; the title and picks already in meta.json are kept.
   private func addFramesIfMissing(id: String, sceneName: String) {
-    guard var existing = library.wallpaper(id: id), existing.frames == nil else { return }
+    let copy = library.folder(for: id).appending(path: sceneName)
+    // Without the copied scene there is nothing to read frames from; leave the entry as it is.
+    guard var existing = library.wallpaper(id: id), existing.frames == nil,
+          FileManager.default.fileExists(atPath: copy.path)
+    else { return }
     do {
-      existing.frames = try makeWallpaper(scene: library.folder(for: id).appending(path: sceneName), id: id).frames
+      existing.frames = try makeWallpaper(scene: copy, id: id).frames
       try library.writeMeta(existing)
     } catch {
       Self.log.error("Adding frames to \(id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")

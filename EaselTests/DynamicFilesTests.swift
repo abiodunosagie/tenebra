@@ -71,7 +71,7 @@ final class DynamicFilesTests: XCTestCase {
                       files.job(for: other, preferred: .appearance)?.destination)
   }
 
-  func testRemoveStaleKeepsTheNewFileAndTheOtherMode() throws {
+  func testRemoveStaleKeepsOnlyTheNewFile() throws {
     let job = try XCTUnwrap(files.job(for: scene, preferred: .sun))
     let folder = job.destination.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -80,6 +80,24 @@ final class DynamicFilesTests: XCTestCase {
     }
     files.removeStale(keeping: job)
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(),
-                   ["dynamic-appearance-a.heic", job.destination.lastPathComponent, "meta.json"].sorted())
+                   [job.destination.lastPathComponent, "meta.json"].sorted())
+  }
+
+  // A fixed input must always give the same name, in every process; a hash of serialised
+  // dictionaries would not (their key order follows a per-launch random seed).
+  func testFingerprintIsAFixedValue() {
+    let kind = DynamicHEIC.Kind.solar(positions: [.init(index: 0, altitude: 10, azimuth: 90)], light: 0, dark: 0)
+    let frames = [URL(fileURLWithPath: "/nonexistent/a.heic")]
+    XCTAssertEqual(DynamicFiles.fingerprint(frames: frames, kind: kind), "10f9aeb31f47")
+  }
+
+  func testReplacedFrameGivesANewName() throws {
+    let job = try XCTUnwrap(files.job(for: pair, preferred: .appearance))
+    let folder = job.destination.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("a".utf8).write(to: folder.appending(path: "light.heic"))
+    let before = try XCTUnwrap(files.job(for: pair, preferred: .appearance)).destination
+    try Data("longer".utf8).write(to: folder.appending(path: "light.heic"))
+    XCTAssertNotEqual(try XCTUnwrap(files.job(for: pair, preferred: .appearance)).destination, before)
   }
 }

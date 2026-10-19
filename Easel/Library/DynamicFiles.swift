@@ -26,8 +26,10 @@ enum FollowMode: String, CaseIterable, Sendable {
 // happens in AppModel, in the background, since a full day of 5K frames takes a few seconds.
 //
 // The file name carries a fingerprint of everything the file is built from (format version,
-// frames, metadata), so any change to the wallpaper or to Easel's sun positions gives a new
-// name and a fresh build, and the desktop never keeps a stale file.
+// each frame's path, size and modification date, and the metadata), so a changed wallpaper,
+// a re-downloaded scene or new sun positions give a new name and a fresh build, and the
+// desktop never keeps a stale file. The fingerprint is built from plain text, never from
+// serialised dictionaries, whose key order changes from one launch to the next.
 struct DynamicFiles: Sendable {
   // Bump when the encoding or SolarPlan changes, so every wallpaper is rebuilt once.
   static let formatVersion = 1
@@ -57,29 +59,29 @@ struct DynamicFiles: Sendable {
 
   // Nil when there is nothing to build: a single image needs no dynamic file.
   func job(for wallpaper: Wallpaper, preferred: FollowMode) -> Job? {
-    let mode = mode(for: wallpaper, preferred: preferred)
+    let mode: FollowMode
     let frames: [URL]
     let kind: DynamicHEIC.Kind
-    switch mode {
-    case .appearance:
-      guard wallpaper.hasDarkVersion else { return nil }
-      frames = [library.url(of: wallpaper, dark: false), library.url(of: wallpaper, dark: true)]
-      kind = .appearance
-    case .sun:
-      guard let plan = solarPlan(for: wallpaper) else { return nil }
+    if preferred == .sun, let plan = solarPlan(for: wallpaper) {
+      mode = .sun
       frames = plan.paths.map { library.url(of: wallpaper, path: $0) }
       kind = .solar(positions: plan.positions, light: plan.light, dark: plan.dark)
+    } else {
+      guard wallpaper.hasDarkVersion else { return nil }
+      mode = .appearance
+      frames = [library.url(of: wallpaper, dark: false), library.url(of: wallpaper, dark: true)]
+      kind = .appearance
     }
     let name = "\(Self.filePrefix)\(mode.rawValue)-\(Self.fingerprint(frames: frames, kind: kind)).heic"
     return Job(mode: mode, frames: frames, kind: kind, destination: library.url(of: wallpaper, path: name))
   }
 
-  // Removes this wallpaper's older files for the same mode once a new one is built.
+  // Removes every other dynamic file of this wallpaper once a new one is built, older builds
+  // and the other mode alike (a sun file is 100 MB or more; switching back rebuilds in seconds).
   func removeStale(keeping job: Job) {
     let folder = job.destination.deletingLastPathComponent()
     let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-    for file in files
-    where file.hasPrefix("\(Self.filePrefix)\(job.mode.rawValue)") && file != job.destination.lastPathComponent {
+    for file in files where file.hasPrefix(Self.filePrefix) && file != job.destination.lastPathComponent {
       try? FileManager.default.removeItem(at: folder.appending(path: file))
     }
   }
@@ -89,10 +91,18 @@ struct DynamicFiles: Sendable {
   }
 
   static func fingerprint(frames: [URL], kind: DynamicHEIC.Kind) -> String {
-    var hasher = SHA256()
-    hasher.update(data: Data("v\(formatVersion)".utf8))
-    for frame in frames { hasher.update(data: Data(frame.path.utf8)) }
-    hasher.update(data: (try? DynamicHEIC.metadataPlist(for: kind)) ?? Data())
-    return hasher.finalize().prefix(6).map { String(format: "%02x", $0) }.joined()
+    var lines = ["v\(formatVersion)", kind.key]
+    if case let .solar(positions, light, dark) = kind {
+      lines.append("l\(light) d\(dark)")
+      lines += positions.map { "\($0.index) \($0.altitude) \($0.azimuth)" }
+    }
+    for frame in frames {
+      let attributes = try? FileManager.default.attributesOfItem(atPath: frame.path)
+      let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+      let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
+      lines.append("\(frame.path) \(size) \(modified)")
+    }
+    let digest = SHA256.hash(data: Data(lines.joined(separator: "\n").utf8))
+    return digest.prefix(6).map { String(format: "%02x", $0) }.joined()
   }
 }

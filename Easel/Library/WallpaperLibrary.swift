@@ -17,8 +17,9 @@ struct WallpaperLibrary: Sendable {
     root.appending(path: id, directoryHint: .isDirectory)
   }
 
+  // Only a readable meta.json counts; a damaged one is treated as missing so it gets re-imported.
   func contains(_ id: String) -> Bool {
-    FileManager.default.fileExists(atPath: folder(for: id).appending(path: Self.metaFile).path)
+    wallpaper(id: id) != nil
   }
 
   // Sorted by id so the order is stable between launches.

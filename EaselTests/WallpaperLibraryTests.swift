@@ -104,4 +104,10 @@ final class WallpaperLibraryTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
     XCTAssertEqual(library.load().map(\.id), ["a"])
   }
+
+  func testDamagedMetaDoesNotCountAsPresent() throws {
+    try add("a")
+    try Data("{".utf8).write(to: library.folder(for: "a").appending(path: WallpaperLibrary.metaFile))
+    XCTAssertFalse(library.contains("a"))
+  }
 }
