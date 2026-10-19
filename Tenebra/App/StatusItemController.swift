@@ -75,6 +75,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
     perScreen.isEnabled = NSScreen.screens.count > 1 || model.differentPerScreen
     menu.addItem(perScreen)
+    menu.addItem(toggle("Slow Drift", on: model.slowDrift) { [model] in model.setSlowDrift(!model.slowDrift) })
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])

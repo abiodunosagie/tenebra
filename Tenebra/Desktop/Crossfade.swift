@@ -1,11 +1,9 @@
 import AppKit
-import ImageIO
 
 // A slow dissolve when the wallpaper changes, instead of macOS's instant swap. For each screen
-// whose picture changes, a window at the desktop level fades the new picture in over the old one;
-// then the desktop picture is set underneath and the window fades out. On macOS 27 the desktop
-// level sits one above the window WindowManager draws the picture in and well below the desktop
-// icons and widgets, so these windows cover the picture and nothing else.
+// whose picture changes, a DesktopWindow fades the new picture in over the old one; then the
+// desktop picture is set underneath and the window fades out. With Slow Drift on, the drift
+// window dissolves by itself and this is not used.
 //
 // The window shows the plain image for the appearance at the start of the fade, while a dynamic
 // file may show another frame (the sun's), and an appearance change mid-fade sets the other
@@ -57,11 +55,8 @@ final class Crossfade {
     }
     pendingCommit = commit
     running = Task { [weak self] in
-      let jobs = pictures.map { (url: $0.image, size: Self.pixelSize(of: $0.screen)) }
-      let decoding = Task.detached(priority: .userInitiated) {
-        jobs.map { Task.isCancelled ? nil : Self.decode($0.url, filling: $0.size) }
-      }
-      let images = await withTaskCancellationHandler { await decoding.value } onCancel: { decoding.cancel() }
+      let jobs = pictures.map { (url: $0.image, size: DesktopWindow.pixelSize(of: $0.screen)) }
+      let images = await DesktopImage.decoded(jobs, priority: .userInitiated)
       guard let self, !Task.isCancelled else { return }
       // A picture that can't be read just changes without a fade.
       windows = zip(pictures, images).compactMap { picture, image in
@@ -84,6 +79,17 @@ final class Crossfade {
     }
   }
 
+  // Ends any fade at once (its windows go, its commit is dropped), for when Slow Drift takes
+  // over the desktop; the caller sets the pictures.
+  func cancel() {
+    running?.cancel()
+    running = nil
+    pendingCommit = nil
+    closeOutgoing()
+    for window in windows { window.orderOut(nil) }
+    windows = []
+  }
+
   // Sets the desktop now, or, while a new picture is still fading in (its dynamic file finished
   // building, say), when the fade in ends, so a re-apply doesn't cut the fade short. Once the
   // fade's own commit has run, re-applies set the desktop at once.
@@ -101,23 +107,11 @@ final class Crossfade {
   }
 
   private static func makeWindow(on screen: NSScreen, showing image: CGImage) -> NSWindow {
-    let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
-    window.isOpaque = false
-    window.backgroundColor = .clear
-    window.hasShadow = false
-    window.ignoresMouseEvents = true
-    window.isReleasedWhenClosed = false
-    window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+    let (window, host) = DesktopWindow.make(on: screen)
     window.alphaValue = 0
     // Filled and cropped from the centre, as macOS draws the desktop picture.
-    let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-    view.wantsLayer = true
-    view.layer?.contentsGravity = .resizeAspectFill
-    view.layer?.masksToBounds = true
-    view.layer?.contents = image
-    window.contentView = view
-    window.setFrame(screen.frame, display: false)
+    host.contentsGravity = .resizeAspectFill
+    host.contents = image
     return window
   }
 
@@ -131,32 +125,5 @@ final class Crossfade {
         continuation.resume()
       }
     }
-  }
-
-  private static func pixelSize(of screen: NSScreen) -> CGSize {
-    let scale = screen.backingScaleFactor
-    return CGSize(width: screen.frame.width * scale, height: screen.frame.height * scale)
-  }
-
-  // Decoded just large enough to fill `size` (a 5K painting decoded whole would hold up the
-  // fade), never larger than the image itself.
-  nonisolated static func decode(_ url: URL, filling size: CGSize) -> CGImage? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          var width = properties[kCGImagePropertyPixelWidth] as? Double,
-          var height = properties[kCGImagePropertyPixelHeight] as? Double,
-          width > 0, height > 0
-    else { return nil }
-    // EXIF orientations 5 to 8 turn the image a quarter.
-    if let orientation = properties[kCGImagePropertyOrientation] as? Int, (5...8).contains(orientation) {
-      swap(&width, &height)
-    }
-    let longest = min(max(width, height), (max(size.width / width, size.height / height) * max(width, height)).rounded(.up))
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: Int(longest),
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
 }

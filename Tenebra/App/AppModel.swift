@@ -15,6 +15,7 @@ final class AppModel {
     static let changesDaily = "changesDaily"
     static let followMode = "followMode"
     static let differentPerScreen = "differentPerScreen"
+    static let slowDrift = "slowDrift"
     static let lastArtRun = "lastArtRun"
     static let lastArtAttempt = "lastArtAttempt"
     static let askedForLogin = "askedForLogin"
@@ -71,6 +72,15 @@ final class AppModel {
   func setDifferentPerScreen(_ enabled: Bool) {
     differentPerScreen = enabled
     defaults.set(enabled, forKey: Key.differentPerScreen)
+    apply()
+  }
+
+  // Slow Drift: the art creeps in and across (MovingDesktop).
+  private(set) var slowDrift = UserDefaults.standard.bool(forKey: Key.slowDrift)
+
+  func setSlowDrift(_ enabled: Bool) {
+    slowDrift = enabled
+    defaults.set(enabled, forKey: Key.slowDrift)
     apply()
   }
 
@@ -189,6 +199,15 @@ final class AppModel {
         self?.say("macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s").")
       }
     }
+    if slowDrift {
+      // The drift window covers the desktop and dissolves by itself; the picture underneath is
+      // set straight away.
+      Crossfade.shared.cancel()
+      commit()
+      MovingDesktop.shared.show(driftPictures(screens: screens, shown: shown))
+      return
+    }
+    if MovingDesktop.shared.isShowing { MovingDesktop.shared.stop() }
     guard changing, Crossfade.isWanted else {
       Crossfade.shared.commitOrDefer(commit)
       return
@@ -413,6 +432,15 @@ final class AppModel {
   // The widest screen shape, for composed portraits (so no screen crops the painting itself).
   static func widestAspect() -> Double {
     NSScreen.screens.map { $0.frame.width / max(1, $0.frame.height) }.max() ?? 16.0 / 9.0
+  }
+
+  // What each screen drifts over. A scene following the sun gets nil: the drift window can only
+  // show one still, so that screen keeps its real, sun-following desktop picture instead.
+  private func driftPictures(screens: [NSScreen], shown: [Wallpaper]) -> [(screen: NSScreen, image: URL?)] {
+    zip(screens, shown).map { screen, wallpaper in
+      let followsSun = dynamicFiles.mode(for: wallpaper, preferred: followMode) == .sun
+      return (screen, followsSun ? nil : plainImageURL(wallpaper))
+    }
   }
 
   // Each screen's size in pixels, the largest width and height across them.
