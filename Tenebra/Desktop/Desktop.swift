@@ -6,7 +6,8 @@ import os
 //
 // macOS only changes the picture of the Space that is active on each screen. AppModel calls
 // apply() again whenever the active Space or the screen layout changes, and this skips screens
-// that already show the image, so the extra calls cost nothing.
+// that already show the image, so the extra calls cost nothing. While a crossfade is fading a new
+// picture in, those calls wait for it (Crossfade.commitOrDefer).
 @MainActor
 enum Desktop {
   private static let log = Logger(subsystem: "com.abiodunosagie.Tenebra", category: "Desktop")

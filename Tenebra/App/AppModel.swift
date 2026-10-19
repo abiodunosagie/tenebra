@@ -57,7 +57,12 @@ final class AppModel {
   var currentImageURL: URL? { current.map(imageURL) }
 
   private func imageURL(_ wallpaper: Wallpaper) -> URL {
-    dynamicFiles.existing(for: wallpaper, preferred: followMode) ?? library.url(of: wallpaper, dark: isDark)
+    dynamicFiles.existing(for: wallpaper, preferred: followMode) ?? plainImageURL(wallpaper)
+  }
+
+  // The still image for the current appearance: the dark one only where there is one.
+  private func plainImageURL(_ wallpaper: Wallpaper) -> URL {
+    library.url(of: wallpaper, prefersDark: isDark)
   }
 
   // Stored so the menu and the window redraw when it changes.
@@ -168,17 +173,29 @@ final class AppModel {
     apply()
   }
 
-  func apply() {
+  // `changing` is true when the wallpaper itself changed (Next, the daily change, Show on
+  // Desktop): the screens whose picture changes cross-fade. Re-applies are instant.
+  func apply(changing: Bool = false) {
     // The main screen first: NSScreen.screens[0] is the one with the menu bar.
     let screens = NSScreen.screens
     let shown = screenWallpapers(screens: screens.count)
     guard !shown.isEmpty else { return }
     // One dynamic file builds at a time; each finished build calls apply() again for the next.
     for wallpaper in shown { buildDynamicFileIfNeeded(for: wallpaper) }
-    let failures = Desktop.apply(zip(screens, shown.map(imageURL)).map { ($0, $1) })
-    if failures > 0 {
-      say("macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s").")
+    let assignments = zip(screens, shown.map(imageURL)).map { ($0, $1) }
+    let commit = { [weak self] in
+      let failures = Desktop.apply(assignments)
+      if failures > 0 {
+        self?.say("macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s").")
+      }
     }
+    guard changing, Crossfade.isWanted else {
+      Crossfade.shared.commitOrDefer(commit)
+      return
+    }
+    let changed = Crossfade.changedScreens(current: screens.map { NSWorkspace.shared.desktopImageURL(for: $0) },
+                                           target: assignments.map(\.1))
+    Crossfade.shared.run(changed.map { (screens[$0], plainImageURL(shown[$0])) }, commit: commit)
   }
 
   // Re-reads the library, so folders added or removed by hand are picked up without a relaunch.
@@ -219,7 +236,7 @@ final class AppModel {
     }
     state = Rotation.advance(state, ids: ids, now: .now)
     saveState()
-    apply()
+    apply(changing: true)
   }
 
   // MARK: Library window actions
@@ -230,7 +247,7 @@ final class AppModel {
     state.currentID = id
     state.changedAt = .now
     saveState()
-    apply()
+    apply(changing: true)
   }
 
   func toggleFavourite(_ id: String) {
@@ -388,7 +405,7 @@ final class AppModel {
     state.currentID = pick.wallpaperID
     state.changedAt = .now
     saveState()
-    apply()
+    apply(changing: true)
     say("Today is \(pick.artist)'s birthday (born \(pick.bornYear)).")
     return true
   }
