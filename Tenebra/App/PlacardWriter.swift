@@ -11,11 +11,15 @@ enum PlacardWriter {
   nonisolated static let imageSize = CGSize(width: 640, height: 640)
   private static var written: String?
   private static var lastWrite: Task<Void, Never>?
+  // A missing shared folder is a signing problem that never clears, so it is logged once.
+  private static var reportedNoFolder = false
 
   static func update(_ wallpaper: Wallpaper, image: URL, credit: Credit?) {
     let key = "\(wallpaper.id)|\(image.path)"
     guard key != written else { return }
     guard let folder = Placard.folder else {
+      guard !reportedNoFolder else { return }
+      reportedNoFolder = true
       Logger.app.error("The widget's shared folder isn't available; check the app group entitlement")
       return
     }
@@ -31,7 +35,8 @@ enum PlacardWriter {
       await previous?.value
       let saved = await Task.detached(priority: .utility) { write(placard, image: image, to: folder) }.value
       if saved {
-        Logger.app.notice("Widget placard written for \(placard.wallpaperID, privacy: .public)")
+        // Private: a video of the owner's own carries its file name in its id.
+        Logger.app.notice("Widget placard written for \(placard.wallpaperID, privacy: .private)")
         WidgetCenter.shared.reloadAllTimelines()
       } else if written == key {
         written = nil
