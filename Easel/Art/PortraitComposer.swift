@@ -19,12 +19,15 @@ enum PortraitComposer {
   static func compose(_ data: Data, height: Int, aspect: Double) -> Data? {
     guard height > 0, aspect > 0,
           let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let scan = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let scan = upright(source),
           let painting = trimmed(scan),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let wall = edgeColumn(painting, space: space)
     else { return nil }
-    let width = Int((Double(height) * aspect).rounded())
+    // Never narrower than the painting plus its feathered sides, so nothing is cropped even on a
+    // narrow or vertical screen.
+    let paintingAspect = Double(painting.width) / Double(painting.height)
+    let width = Int((Double(height) * max(aspect, paintingAspect * (1 + 2 * feather))).rounded())
     guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
           let mask = featherMask()
@@ -45,6 +48,19 @@ enum PortraitComposer {
     else { return nil }
     CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.93] as CFDictionary)
     return CGImageDestinationFinalize(destination) ? output as Data : nil
+  }
+
+  // The full image turned the way its EXIF orientation says, as ImageCheck measured it.
+  private static func upright(_ source: CGImageSource) -> CGImage? {
+    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight] as? Int
+    else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+      kCGImageSourceCreateThumbnailWithTransform: true,
+    ] as CFDictionary)
   }
 
   private static func trimmed(_ image: CGImage) -> CGImage? {

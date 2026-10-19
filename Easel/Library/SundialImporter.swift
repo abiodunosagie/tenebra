@@ -13,7 +13,7 @@ struct SundialImporter: Sendable {
 
   static let sourceName = "24 Hour Wallpaper"
   private static let sceneExtension = "sundialScene"
-  private static let idPrefix = "sundial-"
+  static let idPrefix = "sundial-"
   private static let log = Logger(subsystem: "com.abiodunosagie.Easel", category: "Import")
   private static let frameExtension = ".heic"
   // Trailing words in scene names that are 24 Hour Wallpaper labels, not part of the place name.

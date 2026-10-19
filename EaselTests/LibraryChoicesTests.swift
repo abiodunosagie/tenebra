@@ -43,7 +43,7 @@ final class LibraryChoicesTests: XCTestCase {
     XCTAssertEqual(store.load(), LibraryChoices())
     var choices = LibraryChoices()
     choices.favourites = ["a"]
-    choices.removed = ["b"]
+    choices.removed = ["sundial-b"]
     choices.favouritesOnly = true
     store.save(choices)
     XCTAssertEqual(store.load(), choices)
@@ -105,5 +105,20 @@ final class LibraryChoicesTests: XCTestCase {
   func testRoomIDsNeverClash() {
     let rooms = LibraryRooms.rooms([art("a", collection: "Favourites"), scene("s", title: "x")], favourites: ["a"])
     XCTAssertEqual(Set(rooms.map(\.id)).count, rooms.count)
+  }
+
+  // The first library window kept removed paintings' ids among the wallpaper ids.
+  func testOldRemovedPaintingsMoveToRemovedArt() throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "choices-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data(#"{"removed":["art-met-1--smk-2","met-1","smk-2","sundial-rome_24h"]}"#.utf8).write(to: file)
+    XCTAssertEqual(ChoicesStore(file: file).load().removedArt, ["met-1", "smk-2"])
+  }
+
+  func testFolderForAnIdStaysInsideTheLibrary() {
+    let library = WallpaperLibrary(root: URL(fileURLWithPath: "/lib"))
+    XCTAssertEqual(library.folder(for: "../x").path, "/lib/.._x")
+    XCTAssertEqual(library.folder(for: "..").path, "/lib/_")
+    XCTAssertEqual(library.folder(for: "a/b").deletingLastPathComponent().path, "/lib")
   }
 }

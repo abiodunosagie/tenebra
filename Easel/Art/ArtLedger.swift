@@ -8,9 +8,12 @@ struct ArtLedger: Sendable {
   // Each memory is capped so the file can't grow without end.
   static let maxEntries = 5000
 
-  // Every memory carries the time it was made, so trimming drops the oldest first.
+  // What a preview showed, so a later run (of either kind) can judge it again without fetching
+  // it. Every memory carries the time it was made, so trimming drops the oldest first.
   struct Tone: Codable, Equatable, Sendable {
     let luminance: Double
+    // Width over height; nil in ledgers written before shape was remembered (judged afresh).
+    let aspect: Double?
     let at: Date
   }
 
@@ -21,30 +24,32 @@ struct ArtLedger: Sendable {
 
     init() {}
 
-    // Older ledgers stored `rejected` as a list of ids and had no tones; they load as dated
-    // long ago, so they are the first to go when trimming.
+    // A rejection holds for one kind of collection only ("pairs:met-1"): a portrait is wrong for
+    // a light/dark pair and right for the portraits collection, and the other way round. Older
+    // ledgers kept rejections without a kind, mixing both; those are dropped (the previews are
+    // simply judged again).
     init(from decoder: Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
-      if let dated = try? container.decodeIfPresent([String: Date].self, forKey: .rejected) {
-        rejected = dated
-      } else if let ids = try? container.decodeIfPresent([String].self, forKey: .rejected) {
-        rejected = Dictionary(ids.map { ($0, Date.distantPast) }, uniquingKeysWith: { first, _ in first })
-      }
+      let dated = (try? container.decodeIfPresent([String: Date].self, forKey: .rejected)) ?? [:]
+      rejected = dated.filter { $0.key.contains(":") }
       tones = (try? container.decodeIfPresent([String: Tone].self, forKey: .tones)) ?? [:]
       nextCollection = try container.decodeIfPresent(Int.self, forKey: .nextCollection) ?? 0
     }
 
-    func isRejected(_ id: String) -> Bool { rejected[id] != nil }
-
-    func tone(of id: String) -> Double? { tones[id]?.luminance }
-
-    mutating func reject(_ id: String, at now: Date = .now) {
-      rejected[id] = now
-      tones[id] = nil
+    private static func key(_ id: String, _ kind: ArtCollection.Kind) -> String {
+      "\(kind == .pairs ? "pairs" : "portraits"):\(id)"
     }
 
-    mutating func remember(_ id: String, luminance: Double, at now: Date = .now) {
-      tones[id] = Tone(luminance: luminance, at: now)
+    func isRejected(_ id: String, for kind: ArtCollection.Kind) -> Bool { rejected[Self.key(id, kind)] != nil }
+
+    func tone(of id: String) -> Tone? { tones[id] }
+
+    mutating func reject(_ id: String, for kind: ArtCollection.Kind, at now: Date = .now) {
+      rejected[Self.key(id, kind)] = now
+    }
+
+    mutating func remember(_ id: String, luminance: Double, aspect: Double, at now: Date = .now) {
+      tones[id] = Tone(luminance: luminance, aspect: aspect, at: now)
     }
 
     mutating func forget(_ id: String) {

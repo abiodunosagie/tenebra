@@ -68,7 +68,7 @@ struct ArtDiscovery: Sendable {
         reached = true
         for candidate in found {
           guard seen.insert(candidate.id).inserted, !used.contains(candidate.id),
-                !state.isRejected(candidate.id),
+                !state.isRejected(candidate.id, for: collection.kind),
                 ArtPicker.worthPreviewing(candidate, screen: screen, kind: collection.kind)
           else { continue }
           candidates.append(candidate)
@@ -125,19 +125,20 @@ struct ArtDiscovery: Sendable {
     for candidate in candidates {
       let key = candidate.workKey
       if let key, claimed.contains(key) { continue }
-      let luminance: Double
-      if let known = state.tone(of: candidate.id) {
-        luminance = known
+      // The preview's brightness and shape, from the ledger when a run of either kind saw it.
+      let luminance: Double, aspect: Double
+      if let known = state.tone(of: candidate.id), let knownAspect = known.aspect {
+        (luminance, aspect) = (known.luminance, knownAspect)
       } else {
         guard let data = await fetch(candidate.preview, limit: Self.previewLimit, source: candidate.source),
               let check = ImageCheck.inspect(data)
         else { continue }
-        guard ArtPicker.accepts(aspect: check.aspect, luminance: check.luminance, kind: kind) else {
-          state.reject(candidate.id)
-          continue
-        }
-        luminance = check.luminance
-        state.remember(candidate.id, luminance: luminance)
+        (luminance, aspect) = (check.luminance, check.aspect)
+        state.remember(candidate.id, luminance: luminance, aspect: aspect)
+      }
+      guard ArtPicker.accepts(aspect: aspect, luminance: luminance, kind: kind) else {
+        state.reject(candidate.id, for: kind)
+        continue
       }
       if let key { claimed.insert(key) }
       judged.append(.init(candidate: candidate, luminance: luminance))
@@ -187,14 +188,15 @@ struct ArtDiscovery: Sendable {
                              state: inout ArtLedger.State) async -> Int {
     var added = 0
     for piece in judged.sorted(by: { $0.luminance < $1.luminance }) where added < limit {
+      // Already hung (a run that stopped before saving the ledger): nothing to fetch.
+      let id = Self.safeID("art-\(piece.candidate.id)")
+      if FileManager.default.fileExists(atPath: library.folder(for: id).path) { continue }
       guard let full = await download(piece.candidate, kind: .portraits, state: &state) else { continue }
       let height = min(full.check.height, Self.portraitHeight)
-      guard let composed = PortraitComposer.compose(full.data, height: height, aspect: canvasAspect) else {
-        state.reject(piece.candidate.id)
-        continue
-      }
+      // Composing can fail for passing reasons (memory); the piece is tried again next run.
+      guard let composed = PortraitComposer.compose(full.data, height: height, aspect: canvasAspect) else { continue }
       do {
-        try writePortrait(piece.candidate, image: composed, collection: collection)
+        try writePortrait(piece.candidate, id: id, image: composed, collection: collection)
         state.forget(piece.candidate.id)
         added += 1
       } catch {
@@ -212,7 +214,7 @@ struct ArtDiscovery: Sendable {
     guard let check = ImageCheck.inspect(data),
           ArtPicker.fits(width: check.width, height: check.height, screen: screen, kind: kind)
     else {
-      state.reject(candidate.id)
+      state.reject(candidate.id, for: kind)
       return nil
     }
     return Downloaded(candidate: candidate, data: data, check: check)
@@ -239,9 +241,9 @@ struct ArtDiscovery: Sendable {
     })
   }
 
-  private func writePortrait(_ candidate: ArtCandidate, image: Data, collection: ArtCollection) throws {
+  private func writePortrait(_ candidate: ArtCandidate, id: String, image: Data, collection: ArtCollection) throws {
     let name = "portrait.jpg"
-    try writeFolder(id: Self.safeID("art-\(candidate.id)"), files: [name: image], wallpaper: { id in
+    try writeFolder(id: id, files: [name: image], wallpaper: { id in
       Wallpaper(id: id, title: collection.name, source: "Art", light: name, dark: name,
                 credits: .init(light: candidate.credit, dark: candidate.credit))
     })

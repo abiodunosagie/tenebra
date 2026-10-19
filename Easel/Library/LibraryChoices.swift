@@ -20,6 +20,9 @@ struct LibraryChoices: Codable, Equatable, Sendable {
     favouritesOnly = try container.decodeIfPresent(Bool.self, forKey: .favouritesOnly) ?? false
     removed = try container.decodeIfPresent(Set<String>.self, forKey: .removed) ?? []
     removedArt = try container.decodeIfPresent(Set<String>.self, forKey: .removedArt) ?? []
+    // The first library window kept removed paintings' ids in `removed` with the wallpaper ids;
+    // anything there that isn't a wallpaper folder name is a painting.
+    removedArt.formUnion(removed.filter { !$0.hasPrefix("art-") && !$0.hasPrefix(SundialImporter.idPrefix) })
   }
 
   // The ids rotation may pick from: the favourites when "Favourites Only" is on and at least one

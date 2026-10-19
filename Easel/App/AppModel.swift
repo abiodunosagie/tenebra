@@ -207,7 +207,10 @@ final class AppModel {
   // again. A wallpaper on the desktop is replaced first, so the desktop never points at a file
   // that has gone.
   func remove(_ id: String) {
-    guard let wallpaper = wallpapers.first(where: { $0.id == id }) else { return }
+    // The id names its own folder exactly (folder(for:) would rename anything unsafe).
+    guard let wallpaper = wallpapers.first(where: { $0.id == id }),
+          library.folder(for: id).lastPathComponent == id
+    else { return }
     choices = choices.removing(wallpaper)
     choicesStore.save(choices)
     if state.currentID == id {
@@ -284,10 +287,11 @@ final class AppModel {
     if announce { say("Looking for art…") }
     let ledger = ArtLedger.standard
     let collection = ledger.nextCollection(from: ArtCollection.all)
-    // Paintings removed before `removedArt` existed were kept in `removed`; both count.
     let discovery = ArtDiscovery(fetcher: WebFetcher(), library: library, ledger: ledger, screen: Self.largestScreen(),
-                                 blocked: choices.removedArt.union(choices.removed), canvasAspect: Self.widestAspect())
-    let limit = collection.kind == .portraits ? ArtSchedule.portraitsPerRun : ArtSchedule.pairsPerRun
+                                 blocked: choices.removedArt, canvasAspect: Self.widestAspect())
+    let perRun = collection.kind == .portraits ? ArtSchedule.portraitsPerRun : ArtSchedule.pairsPerRun
+    // Never past the library maximum, however many a run could add.
+    let limit = min(perRun, ArtSchedule.maximum - artCount)
     Task {
       let outcome = await Task.detached(priority: .utility) {
         await discovery.run(collection: collection, pairs: limit)

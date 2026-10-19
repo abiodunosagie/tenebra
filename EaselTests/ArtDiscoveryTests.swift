@@ -89,7 +89,7 @@ final class ArtDiscoveryTests: XCTestCase {
     XCTAssertEqual(wallpaper.light, "light.jpg")
     XCTAssertEqual(ImageCheck.inspect(try Data(contentsOf: library.url(of: wallpaper, dark: true)))?.width, 90)
     // The mid-tone piece is remembered so its preview is never fetched again.
-    XCTAssertTrue(ledger.load().isRejected("met-3"))
+    XCTAssertTrue(ledger.load().isRejected("met-3", for: .pairs))
     // No scratch folder left behind.
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.root.path), [wallpaper.id])
   }
@@ -105,7 +105,7 @@ final class ArtDiscoveryTests: XCTestCase {
     let outcome = await discovery(fetcher(fullSizeOfDark: (50, 30))).run(collection: collection, pairs: 4)
     XCTAssertEqual(outcome.added, 0)
     XCTAssertEqual(library.load(), [])
-    XCTAssertTrue(ledger.load().isRejected("met-2"))
+    XCTAssertTrue(ledger.load().isRejected("met-2", for: .pairs))
   }
 
   func testNetworkFailureAddsNothingAndSaysSo() async {
@@ -120,7 +120,7 @@ final class ArtDiscoveryTests: XCTestCase {
     let outcome = await discovery(fetcher()).run(collection: collection, pairs: 4)
     XCTAssertEqual(outcome.added, 1)
     XCTAssertEqual(library.load().first?.credits?.light.id, "met-1")
-    XCTAssertTrue(ledger.load().isRejected("met-4"))
+    XCTAssertTrue(ledger.load().isRejected("met-4", for: .pairs))
   }
 
   // A second run never downloads previews of pieces already judged or rejected.
@@ -136,7 +136,7 @@ final class ArtDiscoveryTests: XCTestCase {
     // met-2 was rejected for being too small; no dark piece is left, so nothing pairs, and no
     // preview was needed (they are gone from the stub, so a fetch would have failed silently).
     XCTAssertEqual(outcome.added, 0)
-    XCTAssertTrue(ledger.load().isRejected("met-2") && ledger.load().isRejected("met-3"))
+    XCTAssertTrue(ledger.load().isRejected("met-2", for: .pairs) && ledger.load().isRejected("met-3", for: .pairs))
     XCTAssertNotNil(ledger.load().tone(of: "met-1"))
   }
 
@@ -151,7 +151,7 @@ final class ArtDiscoveryTests: XCTestCase {
     """.utf8)
     _ = await discovery(StubFetcher(responses: responses)).run(collection: collection, pairs: 4)
     XCTAssertNil(ledger.load().tone(of: "met-5"))
-    XCTAssertFalse(ledger.load().isRejected("met-5"))
+    XCTAssertFalse(ledger.load().isRejected("met-5", for: .pairs))
   }
 
   func testRemovedPaintingsAreNeverOfferedAgain() async {
@@ -161,6 +161,14 @@ final class ArtDiscoveryTests: XCTestCase {
     // Without its bright pieces the dark one has no partner.
     XCTAssertEqual(outcome.added, 0)
     XCTAssertNil(ledger.load().tone(of: "met-1"))
+  }
+
+  // A portrait turned down by a pairs run is still offered to the portraits collection.
+  func testRejectionsBelongToOneKindOfCollection() {
+    var state = ArtLedger.State()
+    state.reject("met-7", for: .pairs)
+    XCTAssertTrue(state.isRejected("met-7", for: .pairs))
+    XCTAssertFalse(state.isRejected("met-7", for: .portraits))
   }
 
   func testWallpaperIDIsSafeAsAFolderName() {
@@ -182,21 +190,22 @@ final class ArtDiscoveryTests: XCTestCase {
     try Data(#"{"nextCollection":2,"rejected":["met-9"]}"#.utf8).write(to: ledger.file)
     let state = ledger.load()
     XCTAssertEqual(state.nextCollection, 2)
-    XCTAssertTrue(state.isRejected("met-9"))
+    // Old rejections had no kind and mixed both; they are dropped and judged again.
+    XCTAssertFalse(state.isRejected("met-9", for: .pairs))
     XCTAssertNil(state.tone(of: "met-9"))
   }
 
   func testTrimDropsTheOldestMemoriesFirst() {
     var state = ArtLedger.State()
     let start = Date(timeIntervalSince1970: 0)
-    state.reject("old", at: start)
-    state.reject("new", at: start.addingTimeInterval(10))
-    state.remember("a-old", luminance: 0.1, at: start)
-    state.remember("z-new", luminance: 0.9, at: start.addingTimeInterval(10))
+    state.reject("old", for: .pairs, at: start)
+    state.reject("new", for: .pairs, at: start.addingTimeInterval(10))
+    state.remember("a-old", luminance: 0.1, aspect: 1.5, at: start)
+    state.remember("z-new", luminance: 0.9, aspect: 1.5, at: start.addingTimeInterval(10))
     state.trim(to: 1)
-    XCTAssertTrue(state.isRejected("new"))
-    XCTAssertFalse(state.isRejected("old"))
-    XCTAssertEqual(state.tone(of: "z-new"), 0.9)
+    XCTAssertTrue(state.isRejected("new", for: .pairs))
+    XCTAssertFalse(state.isRejected("old", for: .pairs))
+    XCTAssertEqual(state.tone(of: "z-new")?.luminance, 0.9)
     XCTAssertNil(state.tone(of: "a-old"))
   }
 

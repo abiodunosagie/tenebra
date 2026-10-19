@@ -95,8 +95,8 @@ final class PortraitTests: XCTestCase {
     let image = try XCTUnwrap(ImageCheck.inspect(Data(contentsOf: library.url(of: wallpaper, dark: false))))
     XCTAssertEqual(image.width, 120)
     XCTAssertEqual(image.height, 80)
-    XCTAssertTrue(ledger.load().isRejected("met-2"))
-    XCTAssertTrue(ledger.load().isRejected("met-3"))
+    XCTAssertTrue(ledger.load().isRejected("met-2", for: .portraits))
+    XCTAssertTrue(ledger.load().isRejected("met-3", for: .portraits))
   }
 
   // A bright frame line around a dark painting is trimmed away, not hung on the wall.
@@ -135,5 +135,30 @@ final class PortraitTests: XCTestCase {
     let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
     let cropped = try XCTUnwrap(image.cropping(to: CGRect(x: 0, y: 195, width: 40, height: 10)))
     XCTAssertLessThan(try XCTUnwrap(ImageCheck.meanLuminance(cropped)), 0.15)
+  }
+
+  // A painting wider than the screen shape still hangs whole: the canvas grows to fit it.
+  func testCanvasIsNeverNarrowerThanThePainting() throws {
+    let painting = Self.jpeg(width: 380, height: 400, gray: 0.1)
+    let composed = try XCTUnwrap(PortraitComposer.compose(painting, height: 400, aspect: 0.6))
+    let check = try XCTUnwrap(ImageCheck.inspect(composed))
+    XCTAssertGreaterThanOrEqual(Double(check.width), 380 * 0.95 * 1.4 - 1)
+  }
+
+  // A file stored sideways (EXIF orientation 6) is hung upright.
+  func testSidewaysFileIsHungUpright() throws {
+    let context = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.setFillColor(CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, context.makeImage()!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+    CGImageDestinationFinalize(destination)
+    // Upright it is 300 wide and 400 tall, so at height 400 on a 1.5 canvas it spans 600.
+    let composed = try XCTUnwrap(PortraitComposer.compose(data as Data, height: 400, aspect: 1.5))
+    let check = try XCTUnwrap(ImageCheck.inspect(composed))
+    XCTAssertEqual(check.width, 600)
+    XCTAssertEqual(check.height, 400)
   }
 }
