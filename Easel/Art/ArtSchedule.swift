@@ -7,6 +7,7 @@ enum ArtSchedule {
   // "Add Art Now" stops here, so the library can't grow without end.
   static let maximum = 60
   static let pairsPerRun = 4
+  static let portraitsPerRun = 8
   // Automatic runs wait this long after the last one that reached the sources.
   static let interval: TimeInterval = 6 * 60 * 60
   // And this long after any attempt, so a Mac without network doesn't retry on every wake.

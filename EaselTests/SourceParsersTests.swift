@@ -157,4 +157,10 @@ final class SourceParsersTests: XCTestCase {
     XCTAssertEqual(credit.displayTitle, "River Landscape by Moonlight")
     XCTAssertEqual(credit.byline, "Aert van der Neer, 1650")
   }
+
+  func testWikimediaTitleDropsProjectTagVariants() {
+    XCTAssertEqual(SourceParsers.wikimediaTitle(
+      file: "File:Rembrandt van Rijn - Self-Portrait - Google Art ProjectFXD.jpg", objectName: nil,
+      artist: "Rembrandt"), "Self-Portrait")
+  }
 }

@@ -25,10 +25,32 @@ enum ArtPicker {
       && Double(width) / Double(height) >= minAspect
   }
 
+  // A portrait is hung at full height on its own wall, so only its height has to fill the
+  // screen, and it must not be a landscape (those go into pairs).
+  static func coversAsPortrait(width: Int, height: Int, screen: CGSize) -> Bool {
+    Double(height) >= required(for: screen).height && Double(width) / Double(height) < minAspect
+  }
+
+  static func fits(width: Int, height: Int, screen: CGSize, kind: ArtCollection.Kind) -> Bool {
+    switch kind {
+    case .pairs: covers(width: width, height: height, screen: screen)
+    case .portraits: coversAsPortrait(width: width, height: height, screen: screen)
+    }
+  }
+
   // A size the source already gave rules a piece out before anything is downloaded.
-  static func worthPreviewing(_ candidate: ArtCandidate, screen: CGSize) -> Bool {
+  static func worthPreviewing(_ candidate: ArtCandidate, screen: CGSize, kind: ArtCollection.Kind = .pairs) -> Bool {
     guard let width = candidate.width, let height = candidate.height else { return true }
-    return covers(width: width, height: height, screen: screen)
+    return fits(width: width, height: height, screen: screen, kind: kind)
+  }
+
+  // Judged from the preview: the right shape for the collection, and a clear tone (portraits
+  // must be dark, like the owner's Rembrandt).
+  static func accepts(aspect: Double, luminance: Double, kind: ArtCollection.Kind) -> Bool {
+    switch kind {
+    case .pairs: aspect >= minAspect && tone(luminance: luminance) != nil
+    case .portraits: aspect < minAspect && tone(luminance: luminance) == .dark
+    }
   }
 
   // Two sources often hold the same painting, so pieces are compared by title and year,

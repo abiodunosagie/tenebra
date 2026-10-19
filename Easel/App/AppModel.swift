@@ -40,6 +40,8 @@ final class AppModel {
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
   @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
   @ObservationIgnored private var timer: Timer?
+  // The pending auto-clear of the status line; a newer message cancels it.
+  @ObservationIgnored private var messageClear: Task<Void, Never>?
 
   var current: Wallpaper? { wallpapers.first { $0.id == state.currentID } }
 
@@ -153,9 +155,11 @@ final class AppModel {
   // the window's header goes back to the library counts even if the menu is never opened.
   private func say(_ text: String) {
     message = text
-    Task { [weak self] in
+    messageClear?.cancel()
+    messageClear = Task { [weak self] in
       try? await Task.sleep(for: .seconds(12))
-      self?.clearMessage(ifShown: text)
+      guard !Task.isCancelled else { return }
+      self?.message = nil
     }
   }
 
@@ -203,9 +207,7 @@ final class AppModel {
   // again. A wallpaper on the desktop is replaced first, so the desktop never points at a file
   // that has gone.
   func remove(_ id: String) {
-    // Only an id the library itself produced (a folder name) can reach the Trash call below.
-    guard let wallpaper = wallpapers.first(where: { $0.id == id }), !id.contains("/"), id != ".", id != ".."
-    else { return }
+    guard let wallpaper = wallpapers.first(where: { $0.id == id }) else { return }
     choices = choices.removing(wallpaper)
     choicesStore.save(choices)
     if state.currentID == id {
@@ -282,11 +284,13 @@ final class AppModel {
     if announce { say("Looking for art…") }
     let ledger = ArtLedger.standard
     let collection = ledger.nextCollection(from: ArtCollection.all)
+    // Paintings removed before `removedArt` existed were kept in `removed`; both count.
     let discovery = ArtDiscovery(fetcher: WebFetcher(), library: library, ledger: ledger, screen: Self.largestScreen(),
-                                 blocked: choices.removedArt)
+                                 blocked: choices.removedArt.union(choices.removed), canvasAspect: Self.widestAspect())
+    let limit = collection.kind == .portraits ? ArtSchedule.portraitsPerRun : ArtSchedule.pairsPerRun
     Task {
       let outcome = await Task.detached(priority: .utility) {
-        await discovery.run(collection: collection, pairs: ArtSchedule.pairsPerRun)
+        await discovery.run(collection: collection, pairs: limit)
       }.value
       isFindingArt = false
       if outcome.reachedSources {
@@ -294,7 +298,7 @@ final class AppModel {
         ledger.advanceCollection(count: ArtCollection.all.count)
       }
       if outcome.added > 0 {
-        say("Added \(outcome.added) art pair\(outcome.added == 1 ? "" : "s") from \(outcome.collection)")
+        say("Added \(outcome.added) \(outcome.added == 1 ? "artwork" : "artworks") from \(outcome.collection)")
       } else if announce {
         say(outcome.reachedSources
           ? "No new art in \(outcome.collection) this time"
@@ -302,6 +306,11 @@ final class AppModel {
       }
       tick()
     }
+  }
+
+  // The widest screen shape, for composed portraits (so no screen crops the painting itself).
+  private static func widestAspect() -> Double {
+    NSScreen.screens.map { $0.frame.width / max(1, $0.frame.height) }.max() ?? 16.0 / 9.0
   }
 
   // Each screen's size in pixels, the largest width and height across them.

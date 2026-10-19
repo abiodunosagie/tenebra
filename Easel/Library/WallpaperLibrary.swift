@@ -13,8 +13,10 @@ struct WallpaperLibrary: Sendable {
     return WallpaperLibrary(root: support.appending(path: "Easel/Library", directoryHint: .isDirectory))
   }
 
+  // Always a direct child of the library: an id can never name a path outside it.
   func folder(for id: String) -> URL {
-    root.appending(path: id, directoryHint: .isDirectory)
+    let name = id == "." || id == ".." || id.isEmpty ? "_" : id.replacingOccurrences(of: "/", with: "_")
+    return root.appending(path: name, directoryHint: .isDirectory)
   }
 
   // Only a readable meta.json counts; a damaged one is treated as missing so it gets re-imported.

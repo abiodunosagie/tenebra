@@ -178,7 +178,8 @@ enum SourceParsers {
   static func wikimediaTitle(file: String, objectName: String?, artist: String) -> String {
     let name = ((file.hasPrefix("File:") ? String(file.dropFirst(5)) : file) as NSString).deletingPathExtension
     let segments = name.components(separatedBy: " - ").map { $0.trimmingCharacters(in: .whitespaces) }
-    var parts = segments.filter { !$0.isEmpty && $0.lowercased() != "google art project" && Int($0) == nil }
+    // "Google Art Project", and variants with a suffix such as "Google Art ProjectFXD".
+    var parts = segments.filter { !$0.isEmpty && !$0.lowercased().hasPrefix("google art project") && Int($0) == nil }
     let artistWords = Set(words(artist)).subtracting(nameParticles)
     if parts.count >= 2, artistWords.isEmpty || !artistWords.isDisjoint(with: words(parts[0])) {
       parts.removeFirst()

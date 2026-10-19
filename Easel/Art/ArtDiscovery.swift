@@ -19,6 +19,10 @@ struct ArtDiscovery: Sendable {
   // Paintings the owner removed; never offered again (choices.json, so a ledger trim can't
   // bring them back).
   var blocked: Set<String> = []
+  // The widest screen's width over height: the shape of a composed portrait's canvas.
+  var canvasAspect = 16.0 / 9.0
+  // Composed portraits are at most this tall; enough for a 5K screen, small enough to stay light.
+  static let portraitHeight = 3200
   // SMK's rate limit is undocumented; one request a second (searches, previews and images
   // alike) keeps Easel polite.
   var smkPause: Duration = .seconds(1)
@@ -41,8 +45,11 @@ struct ArtDiscovery: Sendable {
     var state = ledger.load()
     let credits = library.load().flatMap { [$0.credits?.light, $0.credits?.dark].compactMap { $0 } }
     let (candidates, reached) = await gather(collection, skipping: Set(credits.map(\.id)).union(blocked), state: state)
-    var judged = await judge(candidates, claimed: Set(credits.compactMap(\.workKey)), state: &state)
-    let added = await pairAndWrite(&judged, limit: limit, collection: collection, state: &state)
+    var judged = await judge(candidates, claimed: Set(credits.compactMap(\.workKey)), kind: collection.kind, state: &state)
+    let added = switch collection.kind {
+    case .pairs: await pairAndWrite(&judged, limit: limit, collection: collection, state: &state)
+    case .portraits: await hangPortraits(judged, limit: limit, collection: collection, state: &state)
+    }
     state.trim()
     ledger.save(state)
     return Outcome(collection: collection.name, added: added, reachedSources: reached)
@@ -61,7 +68,8 @@ struct ArtDiscovery: Sendable {
         reached = true
         for candidate in found {
           guard seen.insert(candidate.id).inserted, !used.contains(candidate.id),
-                !state.isRejected(candidate.id), ArtPicker.worthPreviewing(candidate, screen: screen)
+                !state.isRejected(candidate.id),
+                ArtPicker.worthPreviewing(candidate, screen: screen, kind: collection.kind)
           else { continue }
           candidates.append(candidate)
         }
@@ -110,7 +118,7 @@ struct ArtDiscovery: Sendable {
   // Brightness from a small preview (or from the ledger, if judged before). Mid-tone and
   // portrait pieces are rejected for good. One copy per work: the same painting from a second
   // source, or one already in the library, is skipped once a copy has passed.
-  private func judge(_ candidates: [ArtCandidate], claimed: Set<String>,
+  private func judge(_ candidates: [ArtCandidate], claimed: Set<String>, kind: ArtCollection.Kind,
                      state: inout ArtLedger.State) async -> [ArtPicker.Judged] {
     var claimed = claimed
     var judged: [ArtPicker.Judged] = []
@@ -124,7 +132,7 @@ struct ArtDiscovery: Sendable {
         guard let data = await fetch(candidate.preview, limit: Self.previewLimit, source: candidate.source),
               let check = ImageCheck.inspect(data)
         else { continue }
-        guard check.aspect >= ArtPicker.minAspect, ArtPicker.tone(luminance: check.luminance) != nil else {
+        guard ArtPicker.accepts(aspect: check.aspect, luminance: check.luminance, kind: kind) else {
           state.reject(candidate.id)
           continue
         }
@@ -173,12 +181,36 @@ struct ArtDiscovery: Sendable {
     return added
   }
 
+  // Each dark portrait, darkest first, hung whole on its own wall and written as one picture
+  // for both light and dark mode.
+  private func hangPortraits(_ judged: [ArtPicker.Judged], limit: Int, collection: ArtCollection,
+                             state: inout ArtLedger.State) async -> Int {
+    var added = 0
+    for piece in judged.sorted(by: { $0.luminance < $1.luminance }) where added < limit {
+      guard let full = await download(piece.candidate, kind: .portraits, state: &state) else { continue }
+      let height = min(full.check.height, Self.portraitHeight)
+      guard let composed = PortraitComposer.compose(full.data, height: height, aspect: canvasAspect) else {
+        state.reject(piece.candidate.id)
+        continue
+      }
+      do {
+        try writePortrait(piece.candidate, image: composed, collection: collection)
+        state.forget(piece.candidate.id)
+        added += 1
+      } catch {
+        Logger.art.error("Writing portrait failed: \(error.localizedDescription, privacy: .public)")
+      }
+    }
+    return added
+  }
+
   // The full image, only if it decodes and really fills the screen. A network failure is not
   // held against the piece; a wrong image is.
-  private func download(_ candidate: ArtCandidate, state: inout ArtLedger.State) async -> Downloaded? {
+  private func download(_ candidate: ArtCandidate, kind: ArtCollection.Kind = .pairs,
+                        state: inout ArtLedger.State) async -> Downloaded? {
     guard let data = await fetch(candidate.image, limit: Self.imageLimit, source: candidate.source) else { return nil }
     guard let check = ImageCheck.inspect(data),
-          ArtPicker.covers(width: check.width, height: check.height, screen: screen)
+          ArtPicker.fits(width: check.width, height: check.height, screen: screen, kind: kind)
     else {
       state.reject(candidate.id)
       return nil
@@ -196,31 +228,45 @@ struct ArtDiscovery: Sendable {
     }
   }
 
-  // Writes into a scratch folder and moves it into place, so a half-written pair never shows
-  // up in the library. File names are Easel's own, never the remote ones.
+  // File names are Easel's own, never the remote ones.
   private func write(light: Downloaded, dark: Downloaded, collection: ArtCollection) throws {
-    let id = Self.wallpaperID(light: light.candidate.id, dark: dark.candidate.id)
+    let lightName = "light.\(light.check.fileExtension)"
+    let darkName = "dark.\(dark.check.fileExtension)"
+    try writeFolder(id: Self.wallpaperID(light: light.candidate.id, dark: dark.candidate.id),
+                    files: [lightName: light.data, darkName: dark.data], wallpaper: { id in
+      Wallpaper(id: id, title: collection.name, source: "Art", light: lightName, dark: darkName,
+                credits: .init(light: light.candidate.credit, dark: dark.candidate.credit))
+    })
+  }
+
+  private func writePortrait(_ candidate: ArtCandidate, image: Data, collection: ArtCollection) throws {
+    let name = "portrait.jpg"
+    try writeFolder(id: Self.safeID("art-\(candidate.id)"), files: [name: image], wallpaper: { id in
+      Wallpaper(id: id, title: collection.name, source: "Art", light: name, dark: name,
+                credits: .init(light: candidate.credit, dark: candidate.credit))
+    })
+  }
+
+  // Writes into a scratch folder and moves it into place, so a half-written wallpaper never
+  // shows up in the library.
+  private func writeFolder(id: String, files: [String: Data], wallpaper: (String) -> Wallpaper) throws {
     let scratch = library.root.appending(path: "\(DynamicHEIC.scratchPrefix)\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: scratch) }
-
-    let lightName = "light.\(light.check.fileExtension)"
-    let darkName = "dark.\(dark.check.fileExtension)"
-    try light.data.write(to: scratch.appending(path: lightName))
-    try dark.data.write(to: scratch.appending(path: darkName))
-    let wallpaper = Wallpaper(
-      id: id, title: collection.name, source: "Art", light: lightName, dark: darkName,
-      credits: .init(light: light.candidate.credit, dark: dark.candidate.credit))
+    for (name, data) in files { try data.write(to: scratch.appending(path: name)) }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(wallpaper).write(to: scratch.appending(path: WallpaperLibrary.metaFile))
+    try encoder.encode(wallpaper(id)).write(to: scratch.appending(path: WallpaperLibrary.metaFile))
     try FileManager.default.moveItem(at: scratch, to: library.folder(for: id))
   }
 
   // "art-met-437397--smk-KMS9216"; anything but letters, digits and dashes becomes "_".
   static func wallpaperID(light: String, dark: String) -> String {
-    let raw = "art-\(light)--\(dark)"
-    return String(raw.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" })
+    safeID("art-\(light)--\(dark)")
+  }
+
+  static func safeID(_ raw: String) -> String {
+    String(raw.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" })
   }
 }
 
