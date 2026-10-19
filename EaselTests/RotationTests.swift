@@ -83,4 +83,19 @@ final class RotationTests: XCTestCase {
     let state = try JSONDecoder().decode(RotationState.self, from: Data(json.utf8))
     XCTAssertEqual(state, RotationState(currentID: "a", bag: ["b"]))
   }
+
+  func testLegacyStateDoesNotRepeatShownWallpapers() {
+    // Saved before `known` existed: "b" was already shown this cycle, "c" is still to come.
+    let state = RotationState(currentID: "a", changedAt: nil, bag: ["c"])
+    let next = Rotation.advance(state, ids: ["a", "b", "c"], now: date(19, 9), shuffle: { $0 })
+    XCTAssertEqual(next.currentID, "c")
+    XCTAssertEqual(next.bag, [])
+  }
+
+  func testDeletedCurrentWallpaperRefillsWithoutIt() {
+    let state = RotationState(currentID: "gone", changedAt: nil, bag: [], known: ["gone", "a", "b"])
+    let next = Rotation.advance(state, ids: ["a", "b"], now: date(19, 9), shuffle: { $0 })
+    XCTAssertEqual(next.currentID, "a")
+    XCTAssertEqual(next.bag, ["b"])
+  }
 }

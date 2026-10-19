@@ -61,4 +61,9 @@ final class WallpaperLibraryTests: XCTestCase {
   func testMissingRootIsAnEmptyLibrary() {
     XCTAssertEqual(WallpaperLibrary(root: library.root.appending(path: "nope")).load(), [])
   }
+
+  func testRejectsPathsOutsideTheWallpaperFolder() throws {
+    try add("a", dark: "../outside.heic")
+    XCTAssertEqual(library.load(), [])
+  }
 }

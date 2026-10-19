@@ -48,7 +48,9 @@ enum Rotation {
     let available = Set(ids)
     let known = Set(state.known)
     var bag = state.bag.filter { available.contains($0) && $0 != state.currentID }
-    let added = ids.filter { !known.contains($0) && $0 != state.currentID && !bag.contains($0) }
+    // A state saved before `known` existed has it empty and can't tell new ids from ones already
+    // shown; those wait for the next cycle instead of risking a repeat.
+    let added = known.isEmpty ? [] : ids.filter { !known.contains($0) && $0 != state.currentID && !bag.contains($0) }
     if !added.isEmpty {
       bag = shuffle(bag + added)
     }

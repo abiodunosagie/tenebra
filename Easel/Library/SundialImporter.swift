@@ -11,6 +11,9 @@ struct SundialImporter: Sendable {
       .appending(path: "Library/Application Support/24 Hour Wallpaper/Scenes", directoryHint: .isDirectory)
   }
 
+  static let sourceName = "24 Hour Wallpaper"
+  private static let sceneExtension = "sundialScene"
+  private static let idPrefix = "sundial-"
   private static let log = Logger(subsystem: "com.abiodunosagie.Easel", category: "Import")
   private static let frameExtension = ".heic"
   // Trailing words in scene names that are 24 Hour Wallpaper labels, not part of the place name.
@@ -19,20 +22,29 @@ struct SundialImporter: Sendable {
   let scenesFolder: URL
   let library: WallpaperLibrary
 
-  struct Result: Equatable, Sendable {
+  struct ImportSummary: Equatable, Sendable {
     var imported = 0
     var skipped = 0
     var failed = 0
+
+    // The status line shown in the menu after an import.
+    var text: String {
+      if self == ImportSummary() { return "No \(SundialImporter.sourceName) scenes found" }
+      var parts = ["Imported \(imported) scene\(imported == 1 ? "" : "s")"]
+      if skipped > 0 { parts.append("\(skipped) already in library") }
+      if failed > 0 { parts.append("\(failed) failed") }
+      return parts.joined(separator: ", ")
+    }
   }
 
   enum ImportError: Error { case noFrames }
 
-  func importAll() -> Result {
-    var result = Result()
+  func importAll() -> ImportSummary {
+    var result = ImportSummary()
     let scenes = (try? FileManager.default.contentsOfDirectory(
       at: scenesFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-    for scene in scenes where scene.pathExtension == "sundialScene" {
-      let id = "sundial-" + scene.deletingPathExtension().lastPathComponent
+    for scene in scenes where scene.pathExtension == Self.sceneExtension {
+      let id = Self.idPrefix + scene.deletingPathExtension().lastPathComponent
       if library.contains(id) {
         result.skipped += 1
         continue
@@ -66,7 +78,7 @@ struct SundialImporter: Sendable {
     try library.writeMeta(Wallpaper(
       id: id,
       title: Self.title(fromSceneName: scene.deletingPathExtension().lastPathComponent),
-      source: "24 Hour Wallpaper",
+      source: Self.sourceName,
       light: base + pick.light,
       dark: base + pick.dark
     ))
@@ -104,10 +116,12 @@ struct SundialImporter: Sendable {
   }
 
   // "utah_canyonlands_green-river-overlook_24h" -> "Utah Canyonlands Green River Overlook".
+  // A name that is nothing but labels falls back to the raw name rather than an empty title.
   static func title(fromSceneName name: String) -> String {
     var words = name.split(whereSeparator: { $0 == "_" || $0 == "-" }).map(String.init)
     if let last = words.last, nameLabels.contains(last.lowercased()) { words.removeLast() }
     if let last = words.last, Int(last) != nil { words.removeLast() }
+    guard !words.isEmpty else { return name }
     return words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
   }
 }

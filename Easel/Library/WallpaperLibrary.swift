@@ -31,12 +31,19 @@ struct WallpaperLibrary: Sendable {
         guard let data = try? Data(contentsOf: folder.appending(path: Self.metaFile)),
               let wallpaper = try? decoder.decode(Wallpaper.self, from: data),
               wallpaper.id == folder.lastPathComponent,
+              isInside(self.folder(for: wallpaper.id), url(of: wallpaper, dark: false)),
+              isInside(self.folder(for: wallpaper.id), url(of: wallpaper, dark: true)),
               FileManager.default.fileExists(atPath: url(of: wallpaper, dark: false).path),
               FileManager.default.fileExists(atPath: url(of: wallpaper, dark: true).path)
         else { return nil }
         return wallpaper
       }
       .sorted { $0.id < $1.id }
+  }
+
+  // meta.json paths must stay inside the wallpaper's folder ("../" is rejected).
+  private func isInside(_ folder: URL, _ file: URL) -> Bool {
+    file.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
   }
 
   func url(of wallpaper: Wallpaper, dark: Bool) -> URL {

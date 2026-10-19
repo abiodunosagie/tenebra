@@ -66,7 +66,7 @@ final class SundialImporterTests: XCTestCase {
     let library = WallpaperLibrary(root: temp.appending(path: "Library"))
     let importer = SundialImporter(scenesFolder: scenes, library: library)
 
-    XCTAssertEqual(importer.importAll(), SundialImporter.Result(imported: 1, skipped: 0, failed: 1))
+    XCTAssertEqual(importer.importAll(), SundialImporter.ImportSummary(imported: 1, skipped: 0, failed: 1))
     let wallpapers = library.load()
     XCTAssertEqual(wallpapers.map(\.id), ["sundial-pure_sky_1_24h"])
     XCTAssertEqual(wallpapers.first?.title, "Pure Sky")
@@ -76,7 +76,7 @@ final class SundialImporterTests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: dark, encoding: .utf8), "night_1.heic")
     XCTAssertFalse(FileManager.default.fileExists(atPath: library.folder(for: "sundial-empty_24h").path))
 
-    XCTAssertEqual(importer.importAll(), SundialImporter.Result(imported: 0, skipped: 1, failed: 1))
+    XCTAssertEqual(importer.importAll(), SundialImporter.ImportSummary(imported: 0, skipped: 1, failed: 1))
   }
 
   func testInterruptedImportIsRedoneCleanly() throws {
@@ -91,13 +91,26 @@ final class SundialImporterTests: XCTestCase {
     try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
 
     let importer = SundialImporter(scenesFolder: scenes, library: library)
-    XCTAssertEqual(importer.importAll(), SundialImporter.Result(imported: 1, skipped: 0, failed: 0))
+    XCTAssertEqual(importer.importAll(), SundialImporter.ImportSummary(imported: 1, skipped: 0, failed: 0))
     XCTAssertEqual(library.load().map(\.title), ["Venice"])
   }
 
   func testMissingScenesFolderImportsNothing() {
     let library = WallpaperLibrary(root: temp.appending(path: "Library"))
     let importer = SundialImporter(scenesFolder: temp.appending(path: "Nope"), library: library)
-    XCTAssertEqual(importer.importAll(), SundialImporter.Result())
+    XCTAssertEqual(importer.importAll(), SundialImporter.ImportSummary())
+  }
+
+  func testTitleEdgeCases() {
+    XCTAssertEqual(SundialImporter.title(fromSceneName: "24h"), "24h")
+    XCTAssertEqual(SundialImporter.title(fromSceneName: "paris_2"), "Paris")
+  }
+
+  func testSummaryText() {
+    typealias Summary = SundialImporter.ImportSummary
+    XCTAssertEqual(Summary().text, "No 24 Hour Wallpaper scenes found")
+    XCTAssertEqual(Summary(imported: 1).text, "Imported 1 scene")
+    XCTAssertEqual(Summary(imported: 3, skipped: 2, failed: 1).text, "Imported 3 scenes, 2 already in library, 1 failed")
+    XCTAssertEqual(Summary(skipped: 9).text, "Imported 0 scenes, 9 already in library")
   }
 }

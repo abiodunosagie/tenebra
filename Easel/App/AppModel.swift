@@ -40,7 +40,12 @@ final class AppModel {
 
   func start() {
     loadState()
-    try? FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
+    do {
+      try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
+    } catch {
+      log.error("Creating the library folder failed: \(error.localizedDescription, privacy: .public)")
+      message = "Easel can't create its library folder."
+    }
     registerForLoginOnce()
     observe()
     tick()
@@ -87,8 +92,10 @@ final class AppModel {
     wallpapers = library.load()
   }
 
-  func clearMessage() {
-    message = nil
+  // Clears the message only if it is the one the menu showed; one that arrived while the menu
+  // was open stays for the next time it opens.
+  func clearMessage(ifShown shown: String?) {
+    if message == shown { message = nil }
   }
 
   private func advance() {
@@ -102,7 +109,7 @@ final class AppModel {
   func importSundialScenes() {
     guard !isImporting else { return }
     isImporting = true
-    message = "Importing 24 Hour Wallpaper scenes…"
+    message = "Importing \(SundialImporter.sourceName) scenes…"
     let importer = SundialImporter(scenesFolder: SundialImporter.defaultScenesFolder, library: library)
     Task {
       let result = await Task.detached(priority: .utility) { importer.importAll() }.value
@@ -112,17 +119,9 @@ final class AppModel {
       if result.imported + result.skipped > 0 {
         defaults.set(true, forKey: Key.importedSundial)
       }
-      message = Self.message(for: result)
+      message = result.text
       tick()
     }
-  }
-
-  private static func message(for result: SundialImporter.Result) -> String {
-    if result == SundialImporter.Result() { return "No 24 Hour Wallpaper scenes found" }
-    var parts = ["Imported \(result.imported) scene\(result.imported == 1 ? "" : "s")"]
-    if result.skipped > 0 { parts.append("\(result.skipped) already in library") }
-    if result.failed > 0 { parts.append("\(result.failed) failed") }
-    return parts.joined(separator: ", ")
   }
 
   // MARK: Login
@@ -135,12 +134,18 @@ final class AppModel {
       } else {
         try SMAppService.mainApp.unregister()
       }
-      return true
     } catch {
       log.error("Changing the login item failed: \(error.localizedDescription, privacy: .public)")
       message = "macOS didn't change the login item. Use System Settings > General > Login Items."
       return false
     }
+    // macOS can accept the item but hold it until the owner approves it in System Settings.
+    if enabled, SMAppService.mainApp.status == .requiresApproval {
+      message = "Approve Easel in System Settings > General > Login Items."
+      SMAppService.openSystemSettingsLoginItems()
+      return false
+    }
+    return true
   }
 
   // Opening at login is the default, set on the first launch from /Applications and retried
@@ -149,7 +154,8 @@ final class AppModel {
     guard !defaults.bool(forKey: Key.askedForLogin),
           Bundle.main.bundleURL.path.hasPrefix("/Applications/")
     else { return }
-    if setOpensAtLogin(true) {
+    // Already on (the owner turned it on in System Settings): register() would throw.
+    if opensAtLogin || setOpensAtLogin(true) {
       defaults.set(true, forKey: Key.askedForLogin)
     }
   }
@@ -189,7 +195,10 @@ final class AppModel {
   }
 
   private func saveState() {
-    guard let data = try? JSONEncoder().encode(state) else { return }
-    defaults.set(data, forKey: Key.rotation)
+    do {
+      defaults.set(try JSONEncoder().encode(state), forKey: Key.rotation)
+    } catch {
+      log.error("Saving rotation state failed: \(error.localizedDescription, privacy: .public)")
+    }
   }
 }

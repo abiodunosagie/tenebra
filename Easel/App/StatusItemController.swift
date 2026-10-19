@@ -7,6 +7,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   private let model: AppModel
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   private let menu = NSMenu()
+  private var shownMessage: String?
 
   init(model: AppModel) {
     self.model = model
@@ -22,8 +23,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    model.reload()
+    // Re-reads the library and fixes the desktop if a wallpaper was removed by hand.
+    model.tick()
+    addHeader(to: menu)
+    menu.addItem(.separator())
+    addControls(to: menu)
+    menu.addItem(.separator())
+    addLibrary(to: menu)
+    menu.addItem(.separator())
+    addSystem(to: menu)
+  }
 
+  func menuDidClose(_ menu: NSMenu) {
+    model.clearMessage(ifShown: shownMessage)
+  }
+
+  private func addHeader(to menu: NSMenu) {
     if let current = model.current {
       menu.addItem(label(current.title, bold: true))
       let version = current.hasDarkVersion ? ", \(model.isDark ? "dark" : "light") version" : ""
@@ -31,39 +46,38 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     } else {
       menu.addItem(label(model.isImporting ? "Building your library…" : "No wallpapers yet", bold: true))
     }
-    if let message = model.message {
+    shownMessage = model.message
+    if let message = shownMessage {
       menu.addItem(label(message))
     }
+  }
 
-    menu.addItem(.separator())
+  private func addControls(to menu: NSMenu) {
     menu.addItem(action("Next Wallpaper", enabled: model.wallpapers.count > 1) { [model] in model.next() })
     menu.addItem(toggle("Change Every Day", on: model.changesDaily) { [model] in model.setChangesDaily(!model.changesDaily) })
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])
     })
+  }
 
-    menu.addItem(.separator())
-    menu.addItem(action("Import 24 Hour Wallpaper Scenes", enabled: !model.isImporting) { [model] in
+  private func addLibrary(to menu: NSMenu) {
+    menu.addItem(action("Import \(SundialImporter.sourceName) Scenes", enabled: !model.isImporting) { [model] in
       model.importSundialScenes()
     })
-    menu.addItem(action("Open Library Folder", enabled: true) { [model] in
+    menu.addItem(action("Open Library Folder") { [model] in
       NSWorkspace.shared.open(model.library.root)
     })
+  }
 
-    menu.addItem(.separator())
+  private func addSystem(to menu: NSMenu) {
     menu.addItem(toggle("Open at Login", on: model.opensAtLogin) { [model] in
       model.setOpensAtLogin(!model.opensAtLogin)
     })
-
     menu.addItem(.separator())
-    let quit = action("Quit Easel", enabled: true) { NSApp.terminate(nil) }
+    let quit = action("Quit Easel") { NSApp.terminate(nil) }
     quit.keyEquivalent = "q"
     menu.addItem(quit)
-  }
-
-  func menuDidClose(_ menu: NSMenu) {
-    model.clearMessage()
   }
 
   private func label(_ title: String, bold: Bool = false) -> NSMenuItem {
@@ -76,14 +90,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     return item
   }
 
-  private func action(_ title: String, enabled: Bool, handler: @escaping () -> Void) -> NSMenuItem {
+  private func action(_ title: String, enabled: Bool = true, handler: @escaping () -> Void) -> NSMenuItem {
     let item = ClosureMenuItem(title: title, action: handler)
     item.isEnabled = enabled
     return item
   }
 
   private func toggle(_ title: String, on: Bool, handler: @escaping () -> Void) -> NSMenuItem {
-    let item = action(title, enabled: true, handler: handler)
+    let item = action(title, handler: handler)
     item.state = on ? .on : .off
     return item
   }
