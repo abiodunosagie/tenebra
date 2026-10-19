@@ -180,42 +180,44 @@ final class AppModel {
 
   // MARK: Art
 
-  // The library keeps at least this many art pairs; below it Easel fetches more on its own.
-  static let artTarget = 24
-  static let artPairsPerRun = 4
-  // Automatic runs wait this long after the last one, so a source that yields nothing is not
-  // asked again on every wake.
-  static let artRunInterval: TimeInterval = 6 * 60 * 60
-
   var artCount: Int { wallpapers.filter { $0.credits != nil }.count }
+
+  var canAddArt: Bool { !isFindingArt && artCount < ArtSchedule.maximum }
 
   func addArtNow() {
     findArt(announce: true)
   }
 
   private func topUpArt() {
-    let last = defaults.object(forKey: Key.lastArtRun) as? Date ?? .distantPast
-    guard artCount < Self.artTarget, Date.now.timeIntervalSince(last) >= Self.artRunInterval else { return }
+    let lastRun = defaults.object(forKey: Key.lastArtRun) as? Date
+    guard ArtSchedule.shouldTopUp(artCount: artCount, lastRun: lastRun, now: .now) else { return }
     findArt(announce: false)
   }
 
+  // Only a run that reached the sources counts: it starts the 6 hour wait and moves on to the
+  // next collection. A run without network leaves both, so the next wake tries again.
   private func findArt(announce: Bool) {
-    guard !isFindingArt else { return }
+    guard canAddArt else { return }
     isFindingArt = true
-    defaults.set(Date.now, forKey: Key.lastArtRun)
     if announce { message = "Looking for art…" }
     let ledger = ArtLedger.standard
-    let collection = ledger.takeNextCollection(from: ArtCollection.all)
+    let collection = ledger.nextCollection(from: ArtCollection.all)
     let discovery = ArtDiscovery(fetcher: WebFetcher(), library: library, ledger: ledger, screen: Self.largestScreen())
     Task {
       let outcome = await Task.detached(priority: .utility) {
-        await discovery.run(collection: collection, pairs: Self.artPairsPerRun)
+        await discovery.run(collection: collection, pairs: ArtSchedule.pairsPerRun)
       }.value
       isFindingArt = false
+      if outcome.reachedSources {
+        defaults.set(Date.now, forKey: Key.lastArtRun)
+        ledger.advanceCollection(count: ArtCollection.all.count)
+      }
       if outcome.added > 0 {
         message = "Added \(outcome.added) art pair\(outcome.added == 1 ? "" : "s") from \(outcome.collection)"
       } else if announce {
-        message = "No new art in \(outcome.collection) this time"
+        message = outcome.reachedSources
+          ? "No new art in \(outcome.collection) this time"
+          : "Couldn't reach the museums. Check the connection and try again."
       }
       tick()
     }

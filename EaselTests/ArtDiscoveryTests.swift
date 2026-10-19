@@ -56,7 +56,6 @@ final class ArtDiscoveryTests: XCTestCase {
   // One search term; the Met offers a bright piece, a dark piece, a mid-tone piece and one too
   // small to fill the screen. The other sources answer with nothing.
   private func fetcher(fullSizeOfDark: (Int, Int) = (90, 60)) -> StubFetcher {
-    let collection = ArtCollection(name: "Test", searches: ["Turner"])
     var responses: [URL: Data] = [:]
     responses[ArtQueries.metSearch("Turner", limit: ArtDiscovery.perSearch)!] = Data(#"{"total":4,"objectIDs":[1,2,3,4]}"#.utf8)
     for (id, gray, full) in [(1, 0.8, (90, 60)), (2, 0.05, fullSizeOfDark), (3, 0.35, (90, 60)), (4, 0.9, (30, 20))] {
@@ -67,7 +66,6 @@ final class ArtDiscoveryTests: XCTestCase {
     responses[ArtQueries.clevelandSearch("Turner", limit: ArtDiscovery.perSearch)!] = Data(#"{"data":[]}"#.utf8)
     responses[ArtQueries.smkSearch("Turner", limit: ArtDiscovery.perSearch)!] = Data(#"{"items":[]}"#.utf8)
     responses[ArtQueries.wikimediaSearch("Turner", limit: ArtDiscovery.perSearch)!] = Data(#"{"query":{"pages":[]}}"#.utf8)
-    _ = collection
     return StubFetcher(responses: responses)
   }
 
@@ -81,7 +79,7 @@ final class ArtDiscoveryTests: XCTestCase {
 
   func testAddsOneLightDarkPairWithCredits() async throws {
     let outcome = await discovery(fetcher()).run(collection: collection, pairs: 4)
-    XCTAssertEqual(outcome, .init(collection: "Test", added: 1))
+    XCTAssertEqual(outcome, .init(collection: "Test", added: 1, reachedSources: true))
 
     let wallpaper = try XCTUnwrap(library.load().first)
     XCTAssertEqual(wallpaper.id, "art-met-1--met-2")
@@ -110,21 +108,81 @@ final class ArtDiscoveryTests: XCTestCase {
     XCTAssertTrue(ledger.load().rejected.contains("met-2"))
   }
 
-  func testNetworkFailureAddsNothing() async {
+  func testNetworkFailureAddsNothingAndSaysSo() async {
     let outcome = await discovery(StubFetcher(responses: [:])).run(collection: collection, pairs: 4)
-    XCTAssertEqual(outcome.added, 0)
+    XCTAssertEqual(outcome, .init(collection: "Test", added: 0, reachedSources: false))
     XCTAssertEqual(library.load(), [])
+  }
+
+  // The brightest light piece (4) is too small at full size; it drops out and the next light
+  // piece (1) pairs with the dark one instead.
+  func testFailedPieceDropsOutAndItsPartnerPairsAgain() async throws {
+    let outcome = await discovery(fetcher()).run(collection: collection, pairs: 4)
+    XCTAssertEqual(outcome.added, 1)
+    XCTAssertEqual(library.load().first?.credits?.light.id, "met-1")
+    XCTAssertTrue(ledger.load().rejected.contains("met-4"))
+  }
+
+  // A second run never downloads previews of pieces already judged or rejected.
+  func testSecondRunUsesTheLedgerInsteadOfPreviews() async {
+    // Only the dark piece's full image is too small, so nothing is added and the light
+    // pieces stay judged in the ledger.
+    _ = await discovery(fetcher(fullSizeOfDark: (50, 30))).run(collection: collection, pairs: 4)
+    XCTAssertNotNil(ledger.load().tones["met-1"])
+
+    var responses = fetcher().responses
+    for id in 1...4 { responses[URL(string: "https://images.metmuseum.org/small/\(id).jpg")!] = nil }
+    let outcome = await discovery(StubFetcher(responses: responses)).run(collection: collection, pairs: 4)
+    // met-2 was rejected for being too small; no dark piece is left, so nothing pairs, and no
+    // preview was needed (they are gone from the stub, so a fetch would have failed silently).
+    XCTAssertEqual(outcome.added, 0)
+    XCTAssertTrue(ledger.load().rejected.isSuperset(of: ["met-2", "met-3"]))
+    XCTAssertNotNil(ledger.load().tones["met-1"])
+  }
+
+  func testSameWorkFromTwoSourcesIsJudgedOnce() async {
+    var responses = fetcher().responses
+    // Object 5 is the same painting as object 1 (same title and year).
+    responses[ArtQueries.metSearch("Turner", limit: ArtDiscovery.perSearch)!] = Data(#"{"total":5,"objectIDs":[1,2,3,4,5]}"#.utf8)
+    responses[ArtQueries.metObject(5)!] = Data("""
+    {"objectID":5,"isPublicDomain":true,"title":"Work 1","artistDisplayName":"J. M. W. Turner","objectDate":"1800",
+     "primaryImage":"https://images.metmuseum.org/full/5.jpg","primaryImageSmall":"https://images.metmuseum.org/small/5.jpg",
+     "objectURL":"https://www.metmuseum.org/art/collection/search/5"}
+    """.utf8)
+    _ = await discovery(StubFetcher(responses: responses)).run(collection: collection, pairs: 4)
+    XCTAssertNil(ledger.load().tones["met-5"])
+    XCTAssertFalse(ledger.load().rejected.contains("met-5"))
   }
 
   func testWallpaperIDIsSafeAsAFolderName() {
     XCTAssertEqual(ArtDiscovery.wallpaperID(light: "smk-KMS 9/16", dark: "wm-1"), "art-smk-KMS_9_16--wm-1")
   }
 
-  func testLedgerCyclesThroughCollections() {
-    let names = (0..<7).map { _ in ledger.takeNextCollection(from: ArtCollection.all).name }
-    XCTAssertEqual(names.first, ArtCollection.all[0].name)
-    XCTAssertEqual(names.last, ArtCollection.all[0].name)
+  func testLedgerCyclesThroughCollectionsOnlyWhenAdvanced() {
+    XCTAssertEqual(ledger.nextCollection(from: ArtCollection.all), ArtCollection.all[0])
+    XCTAssertEqual(ledger.nextCollection(from: ArtCollection.all), ArtCollection.all[0])
+    let names = (0..<ArtCollection.all.count).map { _ -> String in
+      defer { ledger.advanceCollection(count: ArtCollection.all.count) }
+      return ledger.nextCollection(from: ArtCollection.all).name
+    }
     XCTAssertEqual(Set(names).count, ArtCollection.all.count)
+    XCTAssertEqual(ledger.nextCollection(from: ArtCollection.all), ArtCollection.all[0])
+  }
+
+  func testLedgerFromBeforeTonesStillLoads() throws {
+    try Data(#"{"nextCollection":2,"rejected":["met-9"]}"#.utf8).write(to: ledger.file)
+    let state = ledger.load()
+    XCTAssertEqual(state.nextCollection, 2)
+    XCTAssertEqual(state.rejected, ["met-9"])
+    XCTAssertEqual(state.tones, [:])
+  }
+
+  func testTopUpSchedule() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    XCTAssertTrue(ArtSchedule.shouldTopUp(artCount: 0, lastRun: nil, now: now))
+    XCTAssertFalse(ArtSchedule.shouldTopUp(artCount: 0, lastRun: now.addingTimeInterval(-60), now: now))
+    XCTAssertTrue(ArtSchedule.shouldTopUp(artCount: 0, lastRun: now.addingTimeInterval(-ArtSchedule.interval), now: now))
+    XCTAssertFalse(ArtSchedule.shouldTopUp(artCount: ArtSchedule.target, lastRun: nil, now: now))
   }
 
   func testOnlyAllowedHttpsHosts() {

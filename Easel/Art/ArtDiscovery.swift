@@ -1,13 +1,11 @@
 import Foundation
 import os
 
-// Finds new art for one collection and adds it to the library as light/dark pairs:
-// search every source, drop what can't fill the screen, look at a small preview of the rest to
-// judge brightness and shape, pair bright with dark, then download the full images, check them
-// again and write the wallpaper. Runs off the main thread; one run at a time (AppModel).
+// Finds new art for one collection and adds it to the library as light/dark pairs, in three
+// steps: gather candidates from every source, judge each by a small preview (brightness and
+// shape), then pair bright with dark, download the full images, check them again and write the
+// wallpaper. Runs off the main thread; one run at a time (AppModel).
 struct ArtDiscovery: Sendable {
-  private static let log = Logger(subsystem: "com.abiodunosagie.Easel", category: "Art")
-
   // Results per search and source; enough choice without hammering the museums.
   static let perSearch = 6
   static let previewLimit = 8 * 1024 * 1024
@@ -16,128 +14,172 @@ struct ArtDiscovery: Sendable {
   let fetcher: Fetching
   let library: WallpaperLibrary
   let ledger: ArtLedger
-  // The largest screen in pixels; every piece must fill it without being enlarged.
+  // The largest screen in pixels; every piece must fill it (ArtPicker.covers).
   let screen: CGSize
-  // SMK's rate limit is undocumented; one request a second keeps Easel polite.
+  // SMK's rate limit is undocumented; one request a second (searches, previews and images
+  // alike) keeps Easel polite.
   var smkPause: Duration = .seconds(1)
 
   struct Outcome: Equatable, Sendable {
     let collection: String
     let added: Int
+    // False when no source answered at all (no network): the run doesn't count.
+    let reachedSources: Bool
+  }
+
+  // A full image that passed its checks, ready to write.
+  private struct Downloaded {
+    let candidate: ArtCandidate
+    let data: Data
+    let check: ImageCheck
   }
 
   func run(collection: ArtCollection, pairs limit: Int) async -> Outcome {
     var state = ledger.load()
     let credits = library.load().flatMap { [$0.credits?.light, $0.credits?.dark].compactMap { $0 } }
-    let known = Set(credits.map(\.id))
-    var seen = Set<String>()
-    var works = Set(credits.map { ArtPicker.workKey(artist: $0.artist, title: $0.title) })
+    let (candidates, reached) = await gather(collection, skipping: Set(credits.map(\.id)), state: state)
+    var judged = await judge(candidates, claimed: Set(credits.map(\.workKey)), state: &state)
+    let added = await pairAndWrite(&judged, limit: limit, collection: collection, state: &state)
+    state.trim()
+    ledger.save(state)
+    return Outcome(collection: collection.name, added: added, reachedSources: reached)
+  }
 
-    // 1. Candidates from every source, minus anything already used, rejected or too small.
+  // MARK: 1. Gather
+
+  private func gather(_ collection: ArtCollection, skipping used: Set<String>,
+                      state: ArtLedger.State) async -> ([ArtCandidate], Bool) {
     var candidates: [ArtCandidate] = []
+    var seen = Set<String>()
+    var reached = false
     for search in collection.searches {
       for source in ArtSource.allCases {
-        for candidate in await self.search(source, for: search)
-        where seen.insert(candidate.id).inserted && !known.contains(candidate.id)
-          && !state.rejected.contains(candidate.id) && ArtPicker.worthPreviewing(candidate, screen: screen)
-          && works.insert(ArtPicker.workKey(artist: candidate.artist, title: candidate.title)).inserted {
+        guard let found = await self.search(source, for: search) else { continue }
+        reached = true
+        for candidate in found {
+          guard seen.insert(candidate.id).inserted, !used.contains(candidate.id),
+                !state.rejected.contains(candidate.id), ArtPicker.worthPreviewing(candidate, screen: screen)
+          else { continue }
           candidates.append(candidate)
         }
       }
     }
-
-    // 2. Judge each by a small preview; mid-tone and portrait pieces are remembered and skipped.
-    var judged: [ArtPicker.Judged] = []
-    for candidate in candidates {
-      guard let data = await fetch(candidate.preview, limit: Self.previewLimit, source: candidate.source),
-            let check = ImageCheck.inspect(data)
-      else { continue }
-      if check.aspect < ArtPicker.minAspect || ArtPicker.tone(luminance: check.luminance) == nil {
-        state.rejected.insert(candidate.id)
-        continue
-      }
-      judged.append(.init(candidate: candidate, luminance: check.luminance))
-    }
-
-    // 3. Pair, download, check the real size, and write. A piece whose full image fails drops
-    //    out on its own and the rest pair again, so its partner gets another chance.
-    var added = 0
-    var downloaded: [String: (Data, ImageCheck)] = [:]
-    while added < limit, let pair = ArtPicker.pairs(judged, limit: 1).first {
-      var failed = false
-      for piece in [pair.light, pair.dark] where downloaded[piece.candidate.id] == nil {
-        if let full = await download(piece.candidate, rejecting: &state) {
-          downloaded[piece.candidate.id] = full
-        } else {
-          judged.removeAll { $0.candidate.id == piece.candidate.id }
-          failed = true
-          break
-        }
-      }
-      guard !failed, let light = downloaded[pair.light.candidate.id], let dark = downloaded[pair.dark.candidate.id]
-      else { continue }
-      judged.removeAll { $0.candidate.id == pair.light.candidate.id || $0.candidate.id == pair.dark.candidate.id }
-      do {
-        try write(light: (pair.light.candidate, light), dark: (pair.dark.candidate, dark), collection: collection)
-        added += 1
-      } catch {
-        Self.log.error("Writing art pair failed: \(error.localizedDescription, privacy: .public)")
-      }
-    }
-    ledger.save(state)
-    return Outcome(collection: collection.name, added: added)
+    return (candidates, reached)
   }
 
-  // MARK: Steps
-
-  private func search(_ source: ArtSource, for term: String) async -> [ArtCandidate] {
+  // Nil when the source could not be reached; an empty list when it had nothing.
+  private func search(_ source: ArtSource, for term: String) async -> [ArtCandidate]? {
+    let query: URL? = switch source {
+    case .met: ArtQueries.metSearch(term, limit: Self.perSearch)
+    case .cleveland: ArtQueries.clevelandSearch(term, limit: Self.perSearch)
+    case .smk: ArtQueries.smkSearch(term, limit: Self.perSearch)
+    case .wikimedia: ArtQueries.wikimediaSearch(term, limit: Self.perSearch)
+    }
+    guard let query, let data = await fetch(query, limit: Self.previewLimit, source: source) else { return nil }
     do {
       switch source {
-      case .met:
-        guard let url = ArtQueries.metSearch(term, limit: Self.perSearch),
-              let data = await fetch(url, limit: Self.previewLimit, source: source)
-        else { return [] }
-        var result: [ArtCandidate] = []
-        for id in try SourceParsers.metObjectIDs(data).prefix(Self.perSearch) {
-          guard let objectURL = ArtQueries.metObject(id),
-                let object = await fetch(objectURL, limit: Self.previewLimit, source: source),
-                let candidate = try? SourceParsers.metObject(object)
-          else { continue }
-          result.append(candidate)
-        }
-        return result
-      case .cleveland:
-        guard let url = ArtQueries.clevelandSearch(term, limit: Self.perSearch),
-              let data = await fetch(url, limit: Self.previewLimit, source: source)
-        else { return [] }
-        return try SourceParsers.cleveland(data)
-      case .smk:
-        guard let url = ArtQueries.smkSearch(term, limit: Self.perSearch),
-              let data = await fetch(url, limit: Self.previewLimit, source: source)
-        else { return [] }
-        return try SourceParsers.smk(data)
-      case .wikimedia:
-        guard let url = ArtQueries.wikimediaSearch(term, limit: Self.perSearch),
-              let data = await fetch(url, limit: Self.previewLimit, source: source)
-        else { return [] }
-        return try SourceParsers.wikimedia(data)
+      case .met: return await metObjects(try SourceParsers.metObjectIDs(data))
+      case .cleveland: return try SourceParsers.cleveland(data)
+      case .smk: return try SourceParsers.smk(data)
+      case .wikimedia: return try SourceParsers.wikimedia(data)
       }
     } catch {
-      Self.log.error("\(source.rawValue, privacy: .public) search for \(term, privacy: .public) unreadable: \(error.localizedDescription, privacy: .public)")
+      Logger.art.error("\(source.rawValue, privacy: .public) search for \(term, privacy: .public) unreadable: \(error.localizedDescription, privacy: .public)")
       return []
     }
   }
 
-  // The full image, only if it decodes and really fills the screen.
-  private func download(_ candidate: ArtCandidate, rejecting state: inout ArtLedger.State) async -> (Data, ImageCheck)? {
+  // The Met's search returns ids only; each object is a second request.
+  private func metObjects(_ ids: [Int]) async -> [ArtCandidate] {
+    var result: [ArtCandidate] = []
+    for id in ids.prefix(Self.perSearch) {
+      guard let url = ArtQueries.metObject(id),
+            let data = await fetch(url, limit: Self.previewLimit, source: .met),
+            let candidate = try? SourceParsers.metObject(data)
+      else { continue }
+      result.append(candidate)
+    }
+    return result
+  }
+
+  // MARK: 2. Judge
+
+  // Brightness from a small preview (or from the ledger, if judged before). Mid-tone and
+  // portrait pieces are rejected for good. One copy per work: the same painting from a second
+  // source, or one already in the library, is skipped once a copy has passed.
+  private func judge(_ candidates: [ArtCandidate], claimed: Set<String>,
+                     state: inout ArtLedger.State) async -> [ArtPicker.Judged] {
+    var claimed = claimed
+    var judged: [ArtPicker.Judged] = []
+    for candidate in candidates where !claimed.contains(candidate.workKey) {
+      let luminance: Double
+      if let known = state.tones[candidate.id] {
+        luminance = known
+      } else {
+        guard let data = await fetch(candidate.preview, limit: Self.previewLimit, source: candidate.source),
+              let check = ImageCheck.inspect(data)
+        else { continue }
+        guard check.aspect >= ArtPicker.minAspect, ArtPicker.tone(luminance: check.luminance) != nil else {
+          state.rejected.insert(candidate.id)
+          continue
+        }
+        luminance = check.luminance
+        state.tones[candidate.id] = luminance
+      }
+      claimed.insert(candidate.workKey)
+      judged.append(.init(candidate: candidate, luminance: luminance))
+    }
+    return judged
+  }
+
+  // MARK: 3. Pair and write
+
+  // A piece whose full image fails drops out on its own and the rest pair again, so its
+  // partner gets another chance.
+  private func pairAndWrite(_ judged: inout [ArtPicker.Judged], limit: Int, collection: ArtCollection,
+                            state: inout ArtLedger.State) async -> Int {
+    var added = 0
+    var downloaded: [String: Downloaded] = [:]
+    while added < limit, let pair = ArtPicker.pairs(judged, limit: 1).first {
+      var failed = false
+      for piece in [pair.light.candidate, pair.dark.candidate] where downloaded[piece.id] == nil {
+        if let full = await download(piece, state: &state) {
+          downloaded[piece.id] = full
+        } else {
+          judged.removeAll { $0.candidate.id == piece.id }
+          failed = true
+          break
+        }
+      }
+      guard !failed,
+            let light = downloaded.removeValue(forKey: pair.light.candidate.id),
+            let dark = downloaded.removeValue(forKey: pair.dark.candidate.id)
+      else { continue }
+      judged.removeAll { $0.candidate.id == light.candidate.id || $0.candidate.id == dark.candidate.id }
+      do {
+        try write(light: light, dark: dark, collection: collection)
+        state.tones[light.candidate.id] = nil
+        state.tones[dark.candidate.id] = nil
+        added += 1
+      } catch {
+        Logger.art.error("Writing art pair failed: \(error.localizedDescription, privacy: .public)")
+      }
+    }
+    return added
+  }
+
+  // The full image, only if it decodes and really fills the screen. A network failure is not
+  // held against the piece; a wrong image is.
+  private func download(_ candidate: ArtCandidate, state: inout ArtLedger.State) async -> Downloaded? {
     guard let data = await fetch(candidate.image, limit: Self.imageLimit, source: candidate.source) else { return nil }
     guard let check = ImageCheck.inspect(data),
           ArtPicker.covers(width: check.width, height: check.height, screen: screen)
     else {
       state.rejected.insert(candidate.id)
+      state.tones[candidate.id] = nil
       return nil
     }
-    return (data, check)
+    return Downloaded(candidate: candidate, data: data, check: check)
   }
 
   private func fetch(_ url: URL, limit: Int, source: ArtSource) async -> Data? {
@@ -145,27 +187,26 @@ struct ArtDiscovery: Sendable {
     do {
       return try await fetcher.data(from: url, limit: limit)
     } catch {
-      Self.log.error("Fetching \(url.host ?? "", privacy: .public) failed: \(String(describing: error), privacy: .public)")
+      Logger.art.error("Fetching from \(url.host ?? "", privacy: .public) failed: \(String(describing: error), privacy: .public)")
       return nil
     }
   }
 
   // Writes into a scratch folder and moves it into place, so a half-written pair never shows
   // up in the library. File names are Easel's own, never the remote ones.
-  private func write(light: (ArtCandidate, (Data, ImageCheck)), dark: (ArtCandidate, (Data, ImageCheck)),
-                     collection: ArtCollection) throws {
-    let id = Self.wallpaperID(light: light.0.id, dark: dark.0.id)
+  private func write(light: Downloaded, dark: Downloaded, collection: ArtCollection) throws {
+    let id = Self.wallpaperID(light: light.candidate.id, dark: dark.candidate.id)
     let scratch = library.root.appending(path: "\(DynamicHEIC.scratchPrefix)\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: scratch) }
 
-    let lightName = "light.\(light.1.1.fileExtension)"
-    let darkName = "dark.\(dark.1.1.fileExtension)"
-    try light.1.0.write(to: scratch.appending(path: lightName))
-    try dark.1.0.write(to: scratch.appending(path: darkName))
+    let lightName = "light.\(light.check.fileExtension)"
+    let darkName = "dark.\(dark.check.fileExtension)"
+    try light.data.write(to: scratch.appending(path: lightName))
+    try dark.data.write(to: scratch.appending(path: darkName))
     let wallpaper = Wallpaper(
       id: id, title: collection.name, source: "Art", light: lightName, dark: darkName,
-      credits: .init(light: light.0.credit, dark: dark.0.credit))
+      credits: .init(light: light.candidate.credit, dark: dark.candidate.credit))
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(wallpaper).write(to: scratch.appending(path: WallpaperLibrary.metaFile))

@@ -104,4 +104,31 @@ final class SourceParsersTests: XCTestCase {
       artist: "Caspar David Friedrich"), "Walk at Dusk")
     XCTAssertEqual(SourceParsers.wikimediaTitle(file: "File:Untitled.jpg", objectName: nil, artist: ""), "Untitled")
   }
+
+  func testWikimediaTitleWhenTheFileUsesAnotherFormOfTheName() {
+    XCTAssertEqual(SourceParsers.wikimediaTitle(
+      file: "File:Rembrandt - The Night Watch - Google Art Project.jpg", objectName: nil,
+      artist: "Rembrandt Harmensz. van Rijn"), "The Night Watch")
+    // Unknown artist: the "Artist - Title" convention still drops the first part.
+    XCTAssertEqual(SourceParsers.wikimediaTitle(
+      file: "File:Caspar David Friedrich - Cairn in Snow - Google Art Project.jpg", objectName: nil, artist: ""),
+      "Cairn in Snow")
+    // A title with its own dash keeps it.
+    XCTAssertEqual(SourceParsers.wikimediaTitle(
+      file: "File:Turner - Venice - The Dogana - Google Art Project.jpg", objectName: nil, artist: "J. M. W. Turner"),
+      "Venice - The Dogana")
+  }
+
+  func testRemoteTextIsCappedAndCleaned() {
+    let long = String(repeating: "a", count: 5000)
+    XCTAssertEqual(SourceParsers.clean(long).count, SourceParsers.maxTextLength)
+    XCTAssertEqual(SourceParsers.clean("Night\u{0007}\u{0000} Watch\n"), "Night Watch")
+  }
+
+  func testCreditLinksOnlyToTheSourcesPages() {
+    XCTAssertNotNil(SourceParsers.pageURL("https://www.metmuseum.org/art/collection/search/1"))
+    XCTAssertNotNil(SourceParsers.pageURL("https://open.smk.dk/artwork/image/KMS1"))
+    XCTAssertNil(SourceParsers.pageURL("https://evil.example.com/phish"))
+    XCTAssertNil(SourceParsers.pageURL("http://www.metmuseum.org/x"))
+  }
 }

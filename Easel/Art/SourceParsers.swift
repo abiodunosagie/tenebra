@@ -35,7 +35,7 @@ enum SourceParsers {
     let object = try JSONDecoder().decode(Object.self, from: data)
     guard object.isPublicDomain == true,
           let image = url(object.primaryImage), let preview = url(object.primaryImageSmall),
-          let page = url(object.objectURL)
+          let page = pageURL(object.objectURL)
     else { return nil }
     return ArtCandidate(
       id: "\(ArtSource.met.idPrefix)-\(object.objectID)", source: .met,
@@ -63,7 +63,7 @@ enum SourceParsers {
     return try JSONDecoder().decode(Response.self, from: data).data.compactMap { artwork in
       guard artwork.share_license_status == "CC0",
             let print = artwork.images?.print, let image = url(print.url),
-            let preview = url(artwork.images?.web?.url), let page = url(artwork.url)
+            let preview = url(artwork.images?.web?.url), let page = pageURL(artwork.url)
       else { return nil }
       return ArtCandidate(
         id: "\(ArtSource.cleveland.idPrefix)-\(artwork.id)", source: .cleveland,
@@ -108,7 +108,7 @@ enum SourceParsers {
             item.object_names?.contains(where: { $0.name == "Painting" }) == true,
             let iiif = item.image_iiif_id, let width = item.image_width, let height = item.image_height,
             width > 0, height > 0,
-            let preview = url(item.image_thumbnail), let page = url(item.frontend_url)
+            let preview = url(item.image_thumbnail), let page = pageURL(item.frontend_url)
       else { return nil }
       // IIIF renders any width up to the native one; never ask it to enlarge.
       let renderWidth = min(width, fullWidth)
@@ -154,7 +154,7 @@ enum SourceParsers {
     return pages.compactMap { page in
       guard let pageID = page.pageid, let info = page.imageinfo?.first,
             let width = info.width, let height = info.height, width > 0, height > 0,
-            let thumb = info.thumburl, let image = url(thumb), let pageURL = url(info.descriptionurl),
+            let thumb = info.thumburl, let image = url(thumb), let descriptionPage = Self.pageURL(info.descriptionurl),
             isPublicDomain(info.extmetadata?["LicenseShortName"]?.value, info.extmetadata?["License"]?.value),
             let preview = url(thumb.replacingOccurrences(of: "/\(fullWidth)px-", with: "/500px-")),
             preview != image
@@ -166,31 +166,31 @@ enum SourceParsers {
         title: wikimediaTitle(file: page.title ?? "", objectName: info.extmetadata?["ObjectName"]?.value, artist: artist),
         artist: artist,
         date: firstYear(stripHTML(info.extmetadata?["DateTimeOriginal"]?.value)),
-        license: "Public domain (Wikimedia Commons)", page: pageURL, preview: preview, image: image,
+        license: "Public domain (Wikimedia Commons)", page: descriptionPage, preview: preview, image: image,
         width: shownWidth, height: Int((Double(height) * Double(shownWidth) / Double(width)).rounded()))
     }
   }
 
   // Commons' ObjectName is often the multilingual Wikidata label block ("title QS:P1476,de:..."),
-  // so the title comes from the file name first: "Caspar David Friedrich - Cairn in Snow - Google
-  // Art Project.jpg" -> "Cairn in Snow" (artist and the project tag dropped).
+  // so the title comes from the file name first. Commons names scans "Artist - Title - Google
+  // Art Project.jpg": the project tag and bare years are dropped, and a leading part that is
+  // the artist's name (any word of it, or any first part when the artist is unknown) goes too.
   static func wikimediaTitle(file: String, objectName: String?, artist: String) -> String {
     let name = ((file.hasPrefix("File:") ? String(file.dropFirst(5)) : file) as NSString).deletingPathExtension
-    let surname = artist.split(separator: " ").last.map { $0.lowercased() } ?? ""
-    let parts = name.components(separatedBy: " - ")
-      .map { $0.trimmingCharacters(in: .whitespaces) }
-      .filter { part in
-        let lower = part.lowercased()
-        return !part.isEmpty && lower != "google art project" && Int(part) == nil
-          && (surname.isEmpty || !lower.contains(surname))
-      }
-    if parts.count < name.components(separatedBy: " - ").count, let title = parts.first { return title }
+    let segments = name.components(separatedBy: " - ").map { $0.trimmingCharacters(in: .whitespaces) }
+    var parts = segments.filter { !$0.isEmpty && $0.lowercased() != "google art project" && Int($0) == nil }
+    let artistWords = artist.lowercased().split(separator: " ").filter { $0.count >= 3 }.map(String.init)
+    if parts.count >= 2,
+       artistWords.isEmpty || artistWords.contains(where: { parts[0].lowercased().contains($0) }) {
+      parts.removeFirst()
+    }
+    if segments.count > 1, !parts.isEmpty { return clean(parts.joined(separator: " - ")) }
     let label = stripHTML(objectName)
     if let cut = label.range(of: #"\s(title|label) QS:"#, options: .regularExpression) {
-      let short = label[..<cut.lowerBound].trimmingCharacters(in: .whitespaces)
+      let short = clean(String(label[..<cut.lowerBound]))
       if !short.isEmpty { return short }
     }
-    return label.isEmpty ? name : label
+    return label.isEmpty ? clean(name) : label
   }
 
   static func isPublicDomain(_ shortName: String?, _ license: String?) -> Bool {
@@ -214,17 +214,34 @@ enum SourceParsers {
     text.range(of: "\\b\\d{4}\\b", options: .regularExpression).map { String(text[$0]) } ?? text
   }
 
-  // Trims and collapses whitespace (including non-breaking spaces); nil becomes "".
+  // Remote text is shown in the menu and kept in meta.json; nothing longer than this is kept.
+  static let maxTextLength = 200
+
+  // Trims and collapses whitespace (including non-breaking spaces), drops control characters
+  // and caps the length; nil becomes "".
   static func clean(_ text: String?) -> String {
-    (text ?? "")
+    let words = (text ?? "")
       .replacingOccurrences(of: "\u{00A0}", with: " ")
+      .unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) }
+      .map(String.init).joined()
       .split(whereSeparator: \.isWhitespace)
       .joined(separator: " ")
+    return words.count > maxTextLength ? String(words.prefix(maxTextLength - 1)) + "…" : words
   }
 
   // Only https links are kept.
   static func url(_ string: String?) -> URL? {
     guard let string, let url = URL(string: string), url.scheme == "https", url.host != nil else { return nil }
+    return url
+  }
+
+  // The sources' own web pages for an artwork, the only places a credit may link to.
+  static let pageHosts: Set<String> = [
+    "www.metmuseum.org", "clevelandart.org", "www.clevelandart.org", "open.smk.dk", "commons.wikimedia.org",
+  ]
+
+  static func pageURL(_ string: String?) -> URL? {
+    guard let url = url(string), let host = url.host, pageHosts.contains(host) else { return nil }
     return url
   }
 }

@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 // Decodes downloaded bytes before Easel trusts them: a real JPEG or PNG, its pixel size, and
 // how bright it is overall.
 struct ImageCheck: Equatable, Sendable {
+  // Above this an image is refused before decoding: a small file can claim a huge size and
+  // make the decoder allocate gigabytes. Real scans here are at most about 70 megapixels.
+  static let maxPixels = 100_000_000
+
   let width: Int
   let height: Int
   // Mean luminance from 0 (black) to 1 (white).
@@ -18,9 +22,9 @@ struct ImageCheck: Equatable, Sendable {
           let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }),
           let fileExtension = type.conforms(to: .jpeg) ? "jpg" : type.conforms(to: .png) ? "png" : nil,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let width = properties[kCGImagePropertyPixelWidth] as? Int,
-          let height = properties[kCGImagePropertyPixelHeight] as? Int,
-          width > 0, height > 0,
+          let rawWidth = properties[kCGImagePropertyPixelWidth] as? Int,
+          let rawHeight = properties[kCGImagePropertyPixelHeight] as? Int,
+          rawWidth > 0, rawHeight > 0, rawWidth * rawHeight <= maxPixels,
           // Making a small thumbnail decodes the image, so a broken file fails here.
           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -29,7 +33,11 @@ struct ImageCheck: Equatable, Sendable {
           ] as CFDictionary),
           let luminance = meanLuminance(thumbnail)
     else { return nil }
-    return ImageCheck(width: width, height: height, luminance: luminance, fileExtension: fileExtension)
+    // EXIF orientations 5 to 8 turn the picture a quarter, so it shows the other way round.
+    let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+    let turned = (5...8).contains(orientation)
+    return ImageCheck(width: turned ? rawHeight : rawWidth, height: turned ? rawWidth : rawHeight,
+                      luminance: luminance, fileExtension: fileExtension)
   }
 
   // Rec. 709 luma of every pixel, averaged.
@@ -41,6 +49,9 @@ struct ImageCheck: Equatable, Sendable {
         data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
       else { return false }
+      // Transparent areas count as mid grey, not black, so they don't push a piece to "dark".
+      context.setFillColor(CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: width, height: height))
       context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
       return true
     }

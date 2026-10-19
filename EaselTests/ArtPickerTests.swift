@@ -63,8 +63,17 @@ final class ArtPickerTests: XCTestCase {
   }
 
   func testSameWorkFromTwoSourcesHasOneKey() {
-    XCTAssertEqual(ArtPicker.workKey(artist: "Caspar David Friedrich", title: "Two Men Contemplating the Moon"),
-                   ArtPicker.workKey(artist: "Friedrich", title: "Two men contemplating the Moon "))
-    XCTAssertNotEqual(ArtPicker.workKey(artist: "Turner", title: "Venice"), ArtPicker.workKey(artist: "Canaletto", title: "Venice"))
+    XCTAssertEqual(ArtPicker.workKey(title: "Two Men Contemplating the Moon", date: "1819"),
+                   ArtPicker.workKey(title: "Two men contemplating the Moon ", date: "ca. 1819"))
+    // Same title, different years: two different works (Rembrandt painted many self-portraits).
+    XCTAssertNotEqual(ArtPicker.workKey(title: "Self-Portrait", date: "1660"),
+                      ArtPicker.workKey(title: "Self-Portrait", date: "1669"))
+  }
+
+  func testRequirementOnScreensWiderThanTheSourcesRender() {
+    XCTAssertEqual(ArtPicker.required(for: macBook), macBook)
+    // A 4K display asks for 3400 px wide at its own shape, so 3400 px Cleveland prints qualify.
+    XCTAssertEqual(ArtPicker.required(for: CGSize(width: 3840, height: 2160)), CGSize(width: 3400, height: 1913))
+    XCTAssertTrue(ArtPicker.covers(width: 3400, height: 2525, screen: CGSize(width: 3840, height: 2160)))
   }
 }

@@ -40,9 +40,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   }
 
   private func addHeader(to menu: NSMenu) {
-    if model.current != nil, let credit = model.currentCredit {
+    if let credit = model.currentCredit {
       menu.addItem(label(credit.title, bold: true))
-      menu.addItem(label([credit.artist, credit.date].filter { !$0.isEmpty }.joined(separator: ", ")))
+      menu.addItem(label(credit.byline))
       menu.addItem(label([credit.source, model.currentBehaviour].compactMap { $0 }.joined(separator: ", ")))
     } else if let current = model.current {
       menu.addItem(label(current.title, bold: true))
@@ -80,7 +80,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   }
 
   private func addLibrary(to menu: NSMenu) {
-    menu.addItem(action(model.isFindingArt ? "Finding Art…" : "Add Art Now", enabled: !model.isFindingArt) { [model] in
+    menu.addItem(action(model.isFindingArt ? "Finding Art…" : "Add Art Now", enabled: model.canAddArt) { [model] in
       model.addArtNow()
     })
     menu.addItem(action("Import \(SundialImporter.sourceName) Scenes", enabled: !model.isImporting) { [model] in

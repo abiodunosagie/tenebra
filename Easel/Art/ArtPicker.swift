@@ -9,9 +9,20 @@ enum ArtPicker {
   // Wider than tall by this much; a portrait painting on a wide screen loses most of itself.
   static let minAspect = 1.2
 
+  // The sources render at most 3400 to 3840 px wide. On screens wider than this the requirement
+  // is scaled down to it, accepting a slight enlargement rather than finding no art at all;
+  // the owner's 3024 px MacBook is unaffected.
+  static let maxRequiredWidth = 3400.0
+
+  static func required(for screen: CGSize) -> CGSize {
+    guard screen.width > maxRequiredWidth else { return screen }
+    return CGSize(width: maxRequiredWidth, height: (screen.height * maxRequiredWidth / screen.width).rounded())
+  }
+
   // The image must fill the screen without being enlarged (macOS fills and crops the centre).
   static func covers(width: Int, height: Int, screen: CGSize) -> Bool {
-    Double(width) >= screen.width && Double(height) >= screen.height
+    let needed = required(for: screen)
+    return Double(width) >= needed.width && Double(height) >= needed.height
       && Double(width) / Double(height) >= minAspect
   }
 
@@ -21,12 +32,13 @@ enum ArtPicker {
     return covers(width: width, height: height, screen: screen)
   }
 
-  // Two sources often hold the same painting (or a near-identical second version), so pieces
-  // are compared by artist surname and title, letters and digits only.
-  static func workKey(artist: String, title: String) -> String {
-    let surname = artist.split(separator: " ").last.map(String.init) ?? ""
-    let letters = { (text: String) in String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
-    return "\(letters(surname))|\(letters(title))"
+  // Two sources often hold the same painting, so pieces are compared by title and year,
+  // letters and digits only. Artist names differ too much between sources to be part of the
+  // key ("Rembrandt" vs "Rembrandt van Rijn"), and the year keeps a generic title like
+  // "Landscape" or "Self-Portrait" from shutting out every other work of that name.
+  static func workKey(title: String, date: String) -> String {
+    let letters = String(title.lowercased().filter { $0.isLetter || $0.isNumber })
+    return "\(letters)|\(SourceParsers.firstYear(date))"
   }
 
   enum Tone: Equatable, Sendable { case light, dark }

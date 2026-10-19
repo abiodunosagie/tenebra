@@ -41,6 +41,8 @@ struct ArtCandidate: Equatable, Sendable {
   let width: Int?
   let height: Int?
 
+  var workKey: String { ArtPicker.workKey(title: title, date: date) }
+
   var credit: Credit {
     Credit(id: id, title: title, artist: artist, date: date, source: source.name,
            license: license, page: page.absoluteString)
@@ -61,4 +63,11 @@ struct Credit: Codable, Equatable, Sendable {
   var line: String {
     [artist, title, date].filter { !$0.isEmpty }.joined(separator: ", ")
   }
+
+  // "Rembrandt, 1660": the line under the title in the menu.
+  var byline: String {
+    [artist, date].filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+
+  var workKey: String { ArtPicker.workKey(title: title, date: date) }
 }

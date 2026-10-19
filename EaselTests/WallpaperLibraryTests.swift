@@ -110,4 +110,13 @@ final class WallpaperLibraryTests: XCTestCase {
     try Data("{".utf8).write(to: library.folder(for: "a").appending(path: WallpaperLibrary.metaFile))
     XCTAssertFalse(library.contains("a"))
   }
+
+  func testRemovesScratchFoldersInTheLibraryItself() throws {
+    try add("a")
+    let scratch = library.root.appending(path: "\(DynamicHEIC.scratchPrefix)art")
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    library.removeScratchFolders()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
+    XCTAssertEqual(library.load().map(\.id), ["a"])
+  }
 }
