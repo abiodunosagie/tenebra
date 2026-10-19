@@ -188,13 +188,17 @@ struct ArtDiscovery: Sendable {
                              state: inout ArtLedger.State) async -> Int {
     var added = 0
     for piece in judged.sorted(by: { $0.luminance < $1.luminance }) where added < limit {
-      // Already hung (a run that stopped before saving the ledger): nothing to fetch.
+      // Already hung (a run that stopped before saving the ledger): nothing to fetch. A folder
+      // without a readable meta.json is broken and is replaced.
       let id = Self.safeID("art-\(piece.candidate.id)")
-      if FileManager.default.fileExists(atPath: library.folder(for: id).path) { continue }
+      if library.contains(id) { continue }
+      try? FileManager.default.removeItem(at: library.folder(for: id))
       guard let full = await download(piece.candidate, kind: .portraits, state: &state) else { continue }
       let height = min(full.check.height, Self.portraitHeight)
-      // Composing can fail for passing reasons (memory); the piece is tried again next run.
-      guard let composed = PortraitComposer.compose(full.data, height: height, aspect: canvasAspect) else { continue }
+      guard let composed = PortraitComposer.compose(full.data, height: height, aspect: canvasAspect) else {
+        state.composeFailed(piece.candidate.id)
+        continue
+      }
       do {
         try writePortrait(piece.candidate, id: id, image: composed, collection: collection)
         state.forget(piece.candidate.id)

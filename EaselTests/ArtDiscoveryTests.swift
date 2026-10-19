@@ -171,6 +171,16 @@ final class ArtDiscoveryTests: XCTestCase {
     XCTAssertFalse(state.isRejected("met-7", for: .portraits))
   }
 
+  func testPortraitThatNeverComposesIsGivenUpAfterThreeTries() {
+    var state = ArtLedger.State()
+    state.composeFailed("met-9")
+    state.composeFailed("met-9")
+    XCTAssertFalse(state.isRejected("met-9", for: .portraits))
+    state.composeFailed("met-9")
+    XCTAssertTrue(state.isRejected("met-9", for: .portraits))
+    XCTAssertFalse(state.isRejected("met-9", for: .pairs))
+  }
+
   func testWallpaperIDIsSafeAsAFolderName() {
     XCTAssertEqual(ArtDiscovery.wallpaperID(light: "smk-KMS 9/16", dark: "wm-1"), "art-smk-KMS_9_16--wm-1")
   }

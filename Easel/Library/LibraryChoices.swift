@@ -21,7 +21,8 @@ struct LibraryChoices: Codable, Equatable, Sendable {
     removed = try container.decodeIfPresent(Set<String>.self, forKey: .removed) ?? []
     removedArt = try container.decodeIfPresent(Set<String>.self, forKey: .removedArt) ?? []
     // The first library window kept removed paintings' ids in `removed` with the wallpaper ids;
-    // anything there that isn't a wallpaper folder name is a painting.
+    // anything there that isn't a wallpaper folder name (art- or sundial-) is a painting. An id
+    // misfiled here is harmless: `removedArt` is only compared with painting ids.
     removedArt.formUnion(removed.filter { !$0.hasPrefix("art-") && !$0.hasPrefix(SundialImporter.idPrefix) })
   }
 

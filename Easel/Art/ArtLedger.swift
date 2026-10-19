@@ -20,6 +20,8 @@ struct ArtLedger: Sendable {
   struct State: Codable, Equatable, Sendable {
     private(set) var rejected: [String: Date] = [:]
     private(set) var tones: [String: Tone] = [:]
+    // Portraits that downloaded but would not compose, counted; after a few tries one is given up.
+    private(set) var composeFailures: [String: Int] = [:]
     var nextCollection = 0
 
     init() {}
@@ -33,6 +35,7 @@ struct ArtLedger: Sendable {
       let dated = (try? container.decodeIfPresent([String: Date].self, forKey: .rejected)) ?? [:]
       rejected = dated.filter { $0.key.contains(":") }
       tones = (try? container.decodeIfPresent([String: Tone].self, forKey: .tones)) ?? [:]
+      composeFailures = (try? container.decodeIfPresent([String: Int].self, forKey: .composeFailures)) ?? [:]
       nextCollection = try container.decodeIfPresent(Int.self, forKey: .nextCollection) ?? 0
     }
 
@@ -54,6 +57,20 @@ struct ArtLedger: Sendable {
 
     mutating func forget(_ id: String) {
       tones[id] = nil
+      composeFailures[id] = nil
+    }
+
+    static let maxComposeTries = 3
+
+    // A failure may pass (memory); a piece that keeps failing is rejected for portraits.
+    mutating func composeFailed(_ id: String) {
+      let tries = (composeFailures[id] ?? 0) + 1
+      if tries >= Self.maxComposeTries {
+        composeFailures[id] = nil
+        reject(id, for: .portraits)
+      } else {
+        composeFailures[id] = tries
+      }
     }
 
     mutating func trim(to limit: Int = ArtLedger.maxEntries) {
