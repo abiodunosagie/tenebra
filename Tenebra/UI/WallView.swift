@@ -85,7 +85,15 @@ struct WallView: View {
   }
 
   private var roomLine: String {
-    let place = wallpaper.credits != nil ? wallpaper.title : "Your 24 Hour scenes"
+    let place: String
+    if wallpaper.credits != nil {
+      place = wallpaper.title
+    } else if wallpaper.source == SundialImporter.sourceName {
+      place = "Your 24 Hour scenes"
+    } else {
+      // The owner's own videos: the title is the file's name, already shown above.
+      place = wallpaper.source
+    }
     return isCurrent ? "\(place). On your desktop now." : place
   }
 

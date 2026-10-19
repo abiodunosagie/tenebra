@@ -202,6 +202,16 @@ enum SourceParsers {
     text.lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 2 }
   }
 
+  // Licences that allow showing a work with credit: public domain, CC0, CC BY and CC BY-SA in
+  // any version; never non-commercial (NC) or no-derivatives (ND). Returns the name to show.
+  static func creditedLicense(_ shortName: String?) -> String? {
+    guard let name = shortName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+    let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }
+    if words == ["public", "domain"] || words == ["cc0"] { return name }
+    guard words.starts(with: ["cc", "by"]), !words.contains("nc"), !words.contains("nd") else { return nil }
+    return name
+  }
+
   static func isPublicDomain(_ shortName: String?, _ license: String?) -> Bool {
     let short = (shortName ?? "").lowercased()
     let code = (license ?? "").lowercased()

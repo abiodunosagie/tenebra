@@ -76,6 +76,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     perScreen.isEnabled = NSScreen.screens.count > 1 || model.differentPerScreen
     menu.addItem(perScreen)
     menu.addItem(toggle("Slow Drift", on: model.slowDrift) { [model] in model.setSlowDrift(!model.slowDrift) })
+    menu.addItem(toggle("Pause Motion on Battery", on: model.pausesMotionOnBattery) { [model] in
+      model.setPausesMotionOnBattery(!model.pausesMotionOnBattery)
+    })
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -100,6 +103,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     menu.addItem(action(model.isFindingArt ? "Finding Art…" : "Add Art Now", enabled: model.canAddArt) { [model] in
       model.addArtNow()
     })
+    menu.addItem(action(model.isAddingVideos ? "Adding Video Loops…" : "Add Video Loops", enabled: !model.isAddingVideos) { [model] in
+      model.addVideoLoops()
+    })
+    menu.addItem(action("Add Your Own Video…") { [weak self] in self?.chooseVideo() })
     menu.addItem(action("Import \(SundialImporter.sourceName) Scenes", enabled: !model.isImporting) { [model] in
       model.importSundialScenes()
     })
@@ -117,6 +124,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     let quit = action("Quit Tenebra") { NSApp.terminate(nil) }
     quit.keyEquivalent = "q"
     menu.addItem(quit)
+  }
+
+  private func chooseVideo() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = OwnVideo.types
+    panel.message = "Choose an MP4 or MOV to loop on your desktop."
+    // A menu bar app has to come forward for the panel to take the keyboard.
+    NSApp.activate(ignoringOtherApps: true)
+    guard panel.runModal() == .OK, let file = panel.url else { return }
+    model.addOwnVideo(file)
   }
 
   private func label(_ title: String, bold: Bool = false) -> NSMenuItem {

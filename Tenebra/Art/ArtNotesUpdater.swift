@@ -16,7 +16,7 @@ struct ArtNotesUpdater: Sendable {
     var updated = 0
     var looked = 0
     for wallpaper in library.load() where looked < Self.perRun {
-      guard var credits = wallpaper.credits,
+      guard wallpaper.isArtwork, var credits = wallpaper.credits,
             credits.light.notesChecked != true || credits.dark.notesChecked != true
       else { continue }
       let samePainting = credits.light.id == credits.dark.id

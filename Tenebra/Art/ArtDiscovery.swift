@@ -314,7 +314,7 @@ enum ArtQueries {
     ])
   }
 
-  private static func components(_ base: String, _ query: [String: String]) -> URL? {
+  static func components(_ base: String, _ query: [String: String]) -> URL? {
     var components = URLComponents(string: base)
     components?.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
     return components?.url

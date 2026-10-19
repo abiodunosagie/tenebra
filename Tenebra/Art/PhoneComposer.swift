@@ -55,7 +55,10 @@ enum PhoneComposer {
       canvas.restoreGState()
     }
 
-    guard let image = canvas.makeImage() else { return nil }
+    return canvas.makeImage().flatMap(jpeg)
+  }
+
+  static func jpeg(_ image: CGImage) -> Data? {
     let output = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
     else { return nil }

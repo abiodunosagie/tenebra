@@ -67,9 +67,11 @@ struct LibraryView: View {
 
   private var status: String {
     if let message = model.message { return message }
-    let art = model.artCount
-    let scenes = model.wallpapers.count - art
-    return "\(art) artwork\(art == 1 ? "" : "s"), \(scenes) scene\(scenes == 1 ? "" : "s")"
+    let art = model.artCount, loops = model.videoCount
+    let scenes = model.wallpapers.count - art - loops
+    var parts = ["\(art) artwork\(art == 1 ? "" : "s")", "\(scenes) scene\(scenes == 1 ? "" : "s")"]
+    if loops > 0 { parts.append("\(loops) loop\(loops == 1 ? "" : "s")") }
+    return parts.joined(separator: ", ")
   }
 
   private var emptyWall: some View {

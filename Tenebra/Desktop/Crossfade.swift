@@ -90,6 +90,9 @@ final class Crossfade {
     windows = []
   }
 
+  // A new picture is still fading in; its commit hasn't run.
+  var isFadingIn: Bool { pendingCommit != nil }
+
   // Sets the desktop now, or, while a new picture is still fading in (its dynamic file finished
   // building, say), when the fade in ends, so a re-apply doesn't cut the fade short. Once the
   // fade's own commit has run, re-applies set the desktop at once.
@@ -107,7 +110,8 @@ final class Crossfade {
   }
 
   private static func makeWindow(on screen: NSScreen, showing image: CGImage) -> NSWindow {
-    let (window, host) = DesktopWindow.make(on: screen)
+    let (window, container) = DesktopWindow.make(on: screen)
+    let host = DesktopWindow.addLayerView(to: container).layer
     window.alphaValue = 0
     // Filled and cropped from the centre, as macOS draws the desktop picture.
     host.contentsGravity = .resizeAspectFill

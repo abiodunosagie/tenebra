@@ -18,10 +18,12 @@ enum PauseReason: String, CaseIterable, Sendable {
 final class PauseMonitor {
   private(set) var reasons: Set<PauseReason> = []
   var onChange: (() -> Void)?
+  static let pausesOnBatteryByDefault = true
 
-  // For checking the motion on a Mac that is unplugged: launching with `--ignore-battery`
-  // keeps it moving. A launch argument only, never saved.
-  private static let ignoresBattery = ProcessInfo.processInfo.arguments.contains("--ignore-battery")
+  // The owner's choice (Pause Motion on Battery in the menu).
+  var pausesOnBattery = pausesOnBatteryByDefault {
+    didSet { if isWatching { refresh() } }
+  }
 
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
   private var powerSource: CFRunLoopSource?
@@ -101,7 +103,7 @@ final class PauseMonitor {
   private func refresh() {
     let now = Self.reasons(
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-      onBattery: Self.onBattery() && !Self.ignoresBattery,
+      onBattery: pausesOnBattery && Self.onBattery(),
       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
       locked: locked || switchedAway,
       asleep: systemAsleep || displaysAsleep)

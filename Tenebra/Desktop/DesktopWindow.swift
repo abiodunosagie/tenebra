@@ -8,8 +8,9 @@ import os
 // and widgets, so these windows cover the picture and nothing else.
 @MainActor
 enum DesktopWindow {
-  // A transparent window over `screen` and the layer to draw in.
-  static func make(on screen: NSScreen) -> (window: NSWindow, host: CALayer) {
+  // A transparent window over `screen`. What it shows goes in views added to its content view
+  // (a layer of pictures, or a web view playing a video).
+  static func make(on screen: NSScreen) -> (window: NSWindow, container: NSView) {
     let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
     window.isOpaque = false
@@ -18,14 +19,34 @@ enum DesktopWindow {
     window.ignoresMouseEvents = true
     window.isReleasedWhenClosed = false
     window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
-    let host = CALayer()
-    host.masksToBounds = true
-    let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-    view.layer = host
-    view.wantsLayer = true
-    window.contentView = view
+    let container = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+    container.wantsLayer = true
+    window.contentView = container
     window.setFrame(screen.frame, display: false)
-    return (window, host)
+    return (window, container)
+  }
+
+  // Fades a content view out and takes it away.
+  static func fadeAndRemove(_ view: NSView, over seconds: Double) {
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = seconds
+      view.animator().alphaValue = 0
+    } completionHandler: {
+      view.removeFromSuperview()
+    }
+  }
+
+  // A view filling `container` whose layer is Tenebra's to draw in (layer-hosting, so AppKit
+  // leaves its sublayers, speed and timing alone).
+  static func addLayerView(to container: NSView) -> (view: NSView, layer: CALayer) {
+    let layer = CALayer()
+    layer.masksToBounds = true
+    let view = NSView(frame: container.bounds)
+    view.layer = layer
+    view.wantsLayer = true
+    view.autoresizingMask = [.width, .height]
+    container.addSubview(view)
+    return (view, layer)
   }
 
   // A screen's size in pixels.
@@ -45,14 +66,15 @@ enum DesktopWindow {
 @MainActor
 final class DesktopStage {
   let window: NSWindow
-  let host: CALayer
+  // Where content puts its view.
+  let container: NSView
   private(set) var screen: NSScreen
   private(set) var isCovered = false
   var onCoveredChange: (() -> Void)?
   private var observer: NSObjectProtocol?
 
   init(screen: NSScreen) {
-    (window, host) = DesktopWindow.make(on: screen)
+    (window, container) = DesktopWindow.make(on: screen)
     self.screen = screen
     observer = NotificationCenter.default.addObserver(
       forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main

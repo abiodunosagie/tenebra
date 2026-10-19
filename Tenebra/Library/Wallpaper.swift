@@ -13,6 +13,9 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
   var frames: [Frame]?
   // Who made the light and dark pictures, for art from the museums.
   var credits: Credits?
+  // A looping video shown over the desktop (MovingDesktop). `light` and `dark` are then its
+  // poster frame, which macOS shows on the lock screen and in Mission Control.
+  var video: String?
 
   struct Credits: Codable, Equatable, Sendable {
     var light: Credit
@@ -26,11 +29,16 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
 
   var hasDarkVersion: Bool { light != dark }
 
+  var isVideo: Bool { video != nil }
+
+  // A painting (from the museums or the owner's picks). Video loops carry credits too.
+  var isArtwork: Bool { credits != nil && !isVideo }
+
   // A portrait hung on its own wall by PortraitComposer.
   var isComposedPortrait: Bool { light == PortraitComposer.fileName }
 
   // A painting to show whole on a phone (a landscape); portraits and photos fill the screen.
-  var keepsWholeOnPhone: Bool { credits != nil && !isComposedPortrait }
+  var keepsWholeOnPhone: Bool { isArtwork && !isComposedPortrait }
 
   func credit(dark: Bool) -> Credit? {
     credits.map { dark ? $0.dark : $0.light }

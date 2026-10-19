@@ -51,8 +51,9 @@ struct DriftPath: Equatable {
   }
 }
 
-// What a moving-wallpaper window shows: the drift now, a video loop later. MovingDesktop owns
-// the windows and the pauses; the content owns how it moves and how it holds still.
+// What a moving-wallpaper window shows: a drifting picture or a video loop. MovingDesktop owns
+// the windows and the pauses; each content owns its own view, how it moves and how it holds
+// still.
 @MainActor
 protocol MovingContent: AnyObject {
   var url: URL? { get }
@@ -61,6 +62,8 @@ protocol MovingContent: AnyObject {
   func setPaused(_ paused: Bool)
   // The screen changed size: draw again for the new one.
   func redraw()
+  // Fades out and takes its view away, for another kind of content on this screen.
+  func dismiss()
 }
 
 // A still picture drifting on one screen. A new picture dissolves in over the old (or over the
@@ -73,6 +76,8 @@ final class DriftContent: MovingContent {
   static let settle = 0.6
 
   private let stage: DesktopStage
+  private let view: NSView
+  private let host: CALayer
   private(set) var url: URL?
   private var loading: Task<Void, Never>?
   private var paused = false
@@ -85,6 +90,13 @@ final class DriftContent: MovingContent {
 
   init(stage: DesktopStage) {
     self.stage = stage
+    (view, host) = DesktopWindow.addLayerView(to: stage.container)
+  }
+
+  func dismiss() {
+    loading?.cancel()
+    url = nil
+    DesktopWindow.fadeAndRemove(view, over: Self.dissolve)
   }
 
   func show(_ url: URL?) {
@@ -122,7 +134,6 @@ final class DriftContent: MovingContent {
   func setPaused(_ paused: Bool) {
     guard paused != self.paused else { return }
     self.paused = paused
-    let host = stage.host
     if paused {
       finishFades()
       let now = host.convertTime(CACurrentMediaTime(), from: nil)
@@ -147,10 +158,10 @@ final class DriftContent: MovingContent {
     layer.position = CGPoint(x: screen.width / 2, y: screen.height / 2)
     layer.add(Self.driftAnimation(path), forKey: Key.drift)
 
-    let old = stage.host.sublayers ?? []
+    let old = host.sublayers ?? []
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    stage.host.addSublayer(layer)
+    host.addSublayer(layer)
     CATransaction.commit()
     guard !paused else {
       old.forEach { $0.removeFromSuperlayer() }
@@ -158,12 +169,12 @@ final class DriftContent: MovingContent {
     }
     CATransaction.begin()
     CATransaction.setCompletionBlock { old.forEach { $0.removeFromSuperlayer() } }
-    layer.add(Self.fade(from: 0, to: 1, after: 0, in: stage.host), forKey: Key.fadeIn)
+    layer.add(Self.fade(from: 0, to: 1, after: 0, in: host), forKey: Key.fadeIn)
     CATransaction.commit()
   }
 
   private func fadeOutAll() {
-    let layers = stage.host.sublayers ?? []
+    let layers = host.sublayers ?? []
     guard !paused else {
       layers.forEach { $0.removeFromSuperlayer() }
       return
@@ -173,16 +184,16 @@ final class DriftContent: MovingContent {
     CATransaction.setCompletionBlock { layers.forEach { $0.removeFromSuperlayer() } }
     for layer in layers {
       layer.opacity = 0
-      layer.add(Self.fade(from: 1, to: 0, after: Self.settle, in: stage.host), forKey: Key.fadeOut)
+      layer.add(Self.fade(from: 1, to: 0, after: Self.settle, in: host), forKey: Key.fadeOut)
     }
     CATransaction.commit()
   }
 
   private func finishFades() {
-    for layer in stage.host.sublayers ?? [] where layer.animation(forKey: Key.fadeOut) != nil {
+    for layer in host.sublayers ?? [] where layer.animation(forKey: Key.fadeOut) != nil {
       layer.removeFromSuperlayer()
     }
-    guard let layers = stage.host.sublayers, let newest = layers.last,
+    guard let layers = host.sublayers, let newest = layers.last,
           newest.animation(forKey: Key.fadeIn) != nil
     else { return }
     newest.removeAnimation(forKey: Key.fadeIn)

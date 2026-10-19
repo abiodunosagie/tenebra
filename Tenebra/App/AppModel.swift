@@ -16,6 +16,7 @@ final class AppModel {
     static let followMode = "followMode"
     static let differentPerScreen = "differentPerScreen"
     static let slowDrift = "slowDrift"
+    static let pauseOnBattery = "pauseOnBattery"
     static let lastArtRun = "lastArtRun"
     static let lastArtAttempt = "lastArtAttempt"
     static let askedForLogin = "askedForLogin"
@@ -30,6 +31,7 @@ final class AppModel {
   private(set) var wallpapers: [Wallpaper] = []
   private(set) var isImporting = false
   private(set) var isFindingArt = false
+  private(set) var isAddingVideos = false
   @ObservationIgnored private var isUpdatingNotes = false
   // One-off status line for the menu (import result, an error); cleared when the menu closes.
   private(set) var message: String?
@@ -77,6 +79,16 @@ final class AppModel {
 
   // Slow Drift: the art creeps in and across (MovingDesktop).
   private(set) var slowDrift = UserDefaults.standard.bool(forKey: Key.slowDrift)
+
+  // Moving wallpaper holds still on battery unless the owner says otherwise. On by default.
+  private(set) var pausesMotionOnBattery = UserDefaults.standard.object(forKey: Key.pauseOnBattery) as? Bool
+    ?? PauseMonitor.pausesOnBatteryByDefault
+
+  func setPausesMotionOnBattery(_ enabled: Bool) {
+    pausesMotionOnBattery = enabled
+    defaults.set(enabled, forKey: Key.pauseOnBattery)
+    MovingDesktop.shared.pausesOnBattery = enabled
+  }
 
   func setSlowDrift(_ enabled: Bool) {
     slowDrift = enabled
@@ -135,6 +147,7 @@ final class AppModel {
 
   func start() {
     Migration.run()
+    MovingDesktop.shared.pausesOnBattery = pausesMotionOnBattery
     loadState()
     choices = choicesStore.load()
     library.removeScratchFolders()
@@ -159,7 +172,11 @@ final class AppModel {
   // the current one (a Space or appearance change may have left a screen out of date).
   func tick() {
     reload()
-    guard !wallpapers.isEmpty else { return }
+    guard !wallpapers.isEmpty else {
+      // The last wallpaper went: nothing may keep playing from a folder now in the Trash.
+      if MovingDesktop.shared.isShowing { MovingDesktop.shared.stop() }
+      return
+    }
     if current == nil || (changesDaily && Rotation.isDue(state, now: .now)) {
       if !hangArtOfTheDay() { advance() }
     } else {
@@ -199,22 +216,41 @@ final class AppModel {
         self?.say("macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s").")
       }
     }
-    if slowDrift {
-      // The drift window covers the desktop and dissolves by itself; the picture underneath is
-      // set straight away.
+    let moving = movingPictures(screens: screens, shown: shown)
+    if moving.contains(where: { $0.picture != nil }) {
+      // The moving-wallpaper window covers the desktop and dissolves by itself; the picture
+      // underneath is set straight away.
       Crossfade.shared.cancel()
       commit()
-      MovingDesktop.shared.show(driftPictures(screens: screens, shown: shown))
-      return
-    }
-    if MovingDesktop.shared.isShowing { MovingDesktop.shared.stop() }
-    guard changing, Crossfade.isWanted else {
+      MovingDesktop.shared.show(moving)
+    } else if MovingDesktop.shared.isShowing {
+      leaveMovingDesktop(changing: changing, screens: screens, shown: shown, commit: commit)
+    } else if changing, Crossfade.isWanted {
+      let changed = Crossfade.changedScreens(current: screens.map { NSWorkspace.shared.desktopImageURL(for: $0) },
+                                             target: assignments.map(\.1))
+      Crossfade.shared.run(changed.map { (screens[$0], plainImageURL(shown[$0])) }, commit: commit)
+    } else {
       Crossfade.shared.commitOrDefer(commit)
-      return
     }
-    let changed = Crossfade.changedScreens(current: screens.map { NSWorkspace.shared.desktopImageURL(for: $0) },
-                                           target: assignments.map(\.1))
-    Crossfade.shared.run(changed.map { (screens[$0], plainImageURL(shown[$0])) }, commit: commit)
+  }
+
+  // Back to still pictures after a video or a drift. A real change crossfades the new pictures in
+  // over the moving window on every screen (it covers them all), which goes once covered; a
+  // re-apply during that crossfade waits for it; otherwise the window fades back to the real
+  // desktop picture by itself.
+  private func leaveMovingDesktop(changing: Bool, screens: [NSScreen], shown: [Wallpaper], commit: @escaping () -> Void) {
+    let commitAndStop = {
+      commit()
+      MovingDesktop.shared.stop(fadingOver: 0)
+    }
+    if changing, Crossfade.isWanted {
+      Crossfade.shared.run(zip(screens, shown).map { ($0, plainImageURL($1)) }, commit: commitAndStop)
+    } else if Crossfade.shared.isFadingIn {
+      Crossfade.shared.commitOrDefer(commitAndStop)
+    } else {
+      MovingDesktop.shared.stop()
+      commit()
+    }
   }
 
   // Re-reads the library, so folders added or removed by hand are picked up without a relaunch.
@@ -231,7 +267,8 @@ final class AppModel {
 
   // Shows a status line in the menu and the library window. It clears itself after a while, so
   // the window's header goes back to the library counts even if the menu is never opened.
-  private func say(_ text: String) {
+  // Internal for the extensions (picks, videos).
+  func say(_ text: String) {
     message = text
     messageClear?.cancel()
     messageClear = Task { [weak self] in
@@ -250,6 +287,7 @@ final class AppModel {
       if excluded != nil, state.currentID == excluded {
         state = RotationState()
         saveState()
+        if MovingDesktop.shared.isShowing { MovingDesktop.shared.stop() }
       }
       return
     }
@@ -273,6 +311,17 @@ final class AppModel {
     guard wallpapers.contains(where: { $0.id == id }) else { return }
     choices = choices.togglingFavourite(id)
     choicesStore.save(choices)
+  }
+
+  // One loop download at a time (AppModel+Videos); false when one is already running.
+  func beginAddingVideos() -> Bool {
+    guard !isAddingVideos else { return false }
+    isAddingVideos = true
+    return true
+  }
+
+  func endAddingVideos() {
+    isAddingVideos = false
   }
 
   // Takes a painting off the removed lists, for when the owner chooses it again.
@@ -344,7 +393,10 @@ final class AppModel {
 
   // MARK: Art
 
-  var artCount: Int { wallpapers.filter { $0.credits != nil }.count }
+  // Paintings, for the art search's limit.
+  var artCount: Int { wallpapers.filter(\.isArtwork).count }
+
+  var videoCount: Int { wallpapers.filter(\.isVideo).count }
 
   var canAddArt: Bool { !isFindingArt && artCount < ArtSchedule.maximum }
 
@@ -434,12 +486,14 @@ final class AppModel {
     NSScreen.screens.map { $0.frame.width / max(1, $0.frame.height) }.max() ?? 16.0 / 9.0
   }
 
-  // What each screen drifts over. A scene following the sun gets nil: the drift window can only
-  // show one still, so that screen keeps its real, sun-following desktop picture instead.
-  private func driftPictures(screens: [NSScreen], shown: [Wallpaper]) -> [(screen: NSScreen, image: URL?)] {
+  // What moves on each screen: a video loop always; with Slow Drift, a still picture. A scene
+  // following the sun gets nil: the drift window can only show one still, so that screen keeps
+  // its real, sun-following desktop picture instead.
+  private func movingPictures(screens: [NSScreen], shown: [Wallpaper]) -> [(screen: NSScreen, picture: MovingPicture?)] {
     zip(screens, shown).map { screen, wallpaper in
-      let followsSun = dynamicFiles.mode(for: wallpaper, preferred: followMode) == .sun
-      return (screen, followsSun ? nil : plainImageURL(wallpaper))
+      if let video = wallpaper.video { return (screen, .video(library.url(of: wallpaper, path: video))) }
+      guard slowDrift, dynamicFiles.mode(for: wallpaper, preferred: followMode) != .sun else { return (screen, nil) }
+      return (screen, .drift(plainImageURL(wallpaper)))
     }
   }
 

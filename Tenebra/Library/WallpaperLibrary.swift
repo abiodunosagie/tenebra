@@ -39,6 +39,12 @@ struct WallpaperLibrary: Sendable {
            !frames.allSatisfy({ imageIsUsable(url(of: wallpaper, path: $0.path), in: folder) }) {
           wallpaper.frames = nil
         }
+        // The same for a video: only Tenebra's own file names (they go into the page WebKit
+        // plays), and the file must be there. Otherwise the poster shows as a still picture.
+        if let video = wallpaper.video,
+           !OwnVideo.videoFiles.contains(video) || !imageIsUsable(url(of: wallpaper, path: video), in: folder) {
+          wallpaper.video = nil
+        }
         return wallpaper
       }
       .sorted { $0.id < $1.id }
@@ -108,11 +114,13 @@ struct WallpaperLibrary: Sendable {
 
   // Writes a new wallpaper's files and meta.json into a scratch folder, then moves the folder into
   // place in one step, so the library never sees a half-written wallpaper.
-  func install(_ wallpaper: Wallpaper, files: [String: Data]) throws {
+  // `copies` are files copied in from disk (an owner's video), not read into memory.
+  func install(_ wallpaper: Wallpaper, files: [String: Data], copies: [String: URL] = [:]) throws {
     let scratch = root.appending(path: "\(DynamicHEIC.scratchPrefix)\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: scratch) }
     for (name, data) in files { try data.write(to: scratch.appending(path: name)) }
+    for (name, source) in copies { try FileManager.default.copyItem(at: source, to: scratch.appending(path: name)) }
     try Self.metaEncoder.encode(wallpaper).write(to: scratch.appending(path: Self.metaFile))
     try FileManager.default.moveItem(at: scratch, to: folder(for: wallpaper.id))
   }

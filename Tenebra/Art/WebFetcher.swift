@@ -33,10 +33,11 @@ struct WebFetcher: Fetching {
   private let configuration: URLSessionConfiguration
 
   // Tests pass a configuration with a stub URLProtocol.
-  init(configuration: URLSessionConfiguration = .ephemeral) {
+  // `resourceTimeout` is how long a whole download may take: 3 minutes covers a painting (SMK
+  // renders 3840 px images on request, which can take a minute); a video loop gets longer.
+  init(configuration: URLSessionConfiguration = .ephemeral, resourceTimeout: TimeInterval = 180) {
     configuration.timeoutIntervalForRequest = 30
-    // SMK renders 3840 px images on request, which can take a minute.
-    configuration.timeoutIntervalForResource = 180
+    configuration.timeoutIntervalForResource = resourceTimeout
     self.configuration = configuration
   }
 
