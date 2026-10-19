@@ -131,4 +131,14 @@ final class SourceParsersTests: XCTestCase {
     XCTAssertNil(SourceParsers.pageURL("https://evil.example.com/phish"))
     XCTAssertNil(SourceParsers.pageURL("http://www.metmuseum.org/x"))
   }
+
+  func testWikimediaTitleMatchesWholeArtistWordsOnly() {
+    // "van" is a name particle and "Vanitas" is not the artist.
+    XCTAssertEqual(SourceParsers.wikimediaTitle(
+      file: "File:Vanitas - Still Life - Google Art Project.jpg", objectName: nil, artist: "Jan van Huysum"),
+      "Vanitas - Still Life")
+    XCTAssertEqual(SourceParsers.wikimediaTitle(
+      file: "File:Jan van Huysum - Flowers - Google Art Project.jpg", objectName: nil, artist: "Jan van Huysum"),
+      "Flowers")
+  }
 }

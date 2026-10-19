@@ -179,9 +179,8 @@ enum SourceParsers {
     let name = ((file.hasPrefix("File:") ? String(file.dropFirst(5)) : file) as NSString).deletingPathExtension
     let segments = name.components(separatedBy: " - ").map { $0.trimmingCharacters(in: .whitespaces) }
     var parts = segments.filter { !$0.isEmpty && $0.lowercased() != "google art project" && Int($0) == nil }
-    let artistWords = artist.lowercased().split(separator: " ").filter { $0.count >= 3 }.map(String.init)
-    if parts.count >= 2,
-       artistWords.isEmpty || artistWords.contains(where: { parts[0].lowercased().contains($0) }) {
+    let artistWords = Set(words(artist)).subtracting(nameParticles)
+    if parts.count >= 2, artistWords.isEmpty || !artistWords.isDisjoint(with: words(parts[0])) {
       parts.removeFirst()
     }
     if segments.count > 1, !parts.isEmpty { return clean(parts.joined(separator: " - ")) }
@@ -191,6 +190,15 @@ enum SourceParsers {
       if !short.isEmpty { return short }
     }
     return label.isEmpty ? clean(name) : label
+  }
+
+  // Words in names that say nothing about who the artist is ("Jan van Huysum").
+  private static let nameParticles: Set<String> = [
+    "van", "von", "de", "der", "den", "di", "da", "du", "la", "le", "ter", "the", "of", "and",
+  ]
+
+  private static func words(_ text: String) -> [String] {
+    text.lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 2 }
   }
 
   static func isPublicDomain(_ shortName: String?, _ license: String?) -> Bool {

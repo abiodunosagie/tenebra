@@ -38,7 +38,7 @@ struct ArtDiscovery: Sendable {
     var state = ledger.load()
     let credits = library.load().flatMap { [$0.credits?.light, $0.credits?.dark].compactMap { $0 } }
     let (candidates, reached) = await gather(collection, skipping: Set(credits.map(\.id)), state: state)
-    var judged = await judge(candidates, claimed: Set(credits.map(\.workKey)), state: &state)
+    var judged = await judge(candidates, claimed: Set(credits.compactMap(\.workKey)), state: &state)
     let added = await pairAndWrite(&judged, limit: limit, collection: collection, state: &state)
     state.trim()
     ledger.save(state)
@@ -58,7 +58,7 @@ struct ArtDiscovery: Sendable {
         reached = true
         for candidate in found {
           guard seen.insert(candidate.id).inserted, !used.contains(candidate.id),
-                !state.rejected.contains(candidate.id), ArtPicker.worthPreviewing(candidate, screen: screen)
+                !state.isRejected(candidate.id), ArtPicker.worthPreviewing(candidate, screen: screen)
           else { continue }
           candidates.append(candidate)
         }
@@ -111,22 +111,24 @@ struct ArtDiscovery: Sendable {
                      state: inout ArtLedger.State) async -> [ArtPicker.Judged] {
     var claimed = claimed
     var judged: [ArtPicker.Judged] = []
-    for candidate in candidates where !claimed.contains(candidate.workKey) {
+    for candidate in candidates {
+      let key = candidate.workKey
+      if let key, claimed.contains(key) { continue }
       let luminance: Double
-      if let known = state.tones[candidate.id] {
+      if let known = state.tone(of: candidate.id) {
         luminance = known
       } else {
         guard let data = await fetch(candidate.preview, limit: Self.previewLimit, source: candidate.source),
               let check = ImageCheck.inspect(data)
         else { continue }
         guard check.aspect >= ArtPicker.minAspect, ArtPicker.tone(luminance: check.luminance) != nil else {
-          state.rejected.insert(candidate.id)
+          state.reject(candidate.id)
           continue
         }
         luminance = check.luminance
-        state.tones[candidate.id] = luminance
+        state.remember(candidate.id, luminance: luminance)
       }
-      claimed.insert(candidate.workKey)
+      if let key { claimed.insert(key) }
       judged.append(.init(candidate: candidate, luminance: luminance))
     }
     return judged
@@ -158,8 +160,8 @@ struct ArtDiscovery: Sendable {
       judged.removeAll { $0.candidate.id == light.candidate.id || $0.candidate.id == dark.candidate.id }
       do {
         try write(light: light, dark: dark, collection: collection)
-        state.tones[light.candidate.id] = nil
-        state.tones[dark.candidate.id] = nil
+        state.forget(light.candidate.id)
+        state.forget(dark.candidate.id)
         added += 1
       } catch {
         Logger.art.error("Writing art pair failed: \(error.localizedDescription, privacy: .public)")
@@ -175,8 +177,7 @@ struct ArtDiscovery: Sendable {
     guard let check = ImageCheck.inspect(data),
           ArtPicker.covers(width: check.width, height: check.height, screen: screen)
     else {
-      state.rejected.insert(candidate.id)
-      state.tones[candidate.id] = nil
+      state.reject(candidate.id)
       return nil
     }
     return Downloaded(candidate: candidate, data: data, check: check)

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 struct ImageCheck: Equatable, Sendable {
   // Above this an image is refused before decoding: a small file can claim a huge size and
   // make the decoder allocate gigabytes. Real scans here are at most about 70 megapixels.
-  static let maxPixels = 100_000_000
+  static let maxPixels = 80_000_000
 
   let width: Int
   let height: Int

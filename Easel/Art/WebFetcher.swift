@@ -44,7 +44,8 @@ struct WebFetcher: Fetching {
   }
 
   static func userAgent(for url: URL) -> String {
-    (url.host ?? "").hasSuffix("wikimedia.org") ? wikimediaUserAgent : userAgent
+    let host = url.host ?? ""
+    return host == "wikimedia.org" || host.hasSuffix(".wikimedia.org") ? wikimediaUserAgent : userAgent
   }
 
   func data(from url: URL, limit: Int) async throws -> Data {

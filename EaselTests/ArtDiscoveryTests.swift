@@ -89,7 +89,7 @@ final class ArtDiscoveryTests: XCTestCase {
     XCTAssertEqual(wallpaper.light, "light.jpg")
     XCTAssertEqual(ImageCheck.inspect(try Data(contentsOf: library.url(of: wallpaper, dark: true)))?.width, 90)
     // The mid-tone piece is remembered so its preview is never fetched again.
-    XCTAssertTrue(ledger.load().rejected.contains("met-3"))
+    XCTAssertTrue(ledger.load().isRejected("met-3"))
     // No scratch folder left behind.
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.root.path), [wallpaper.id])
   }
@@ -105,7 +105,7 @@ final class ArtDiscoveryTests: XCTestCase {
     let outcome = await discovery(fetcher(fullSizeOfDark: (50, 30))).run(collection: collection, pairs: 4)
     XCTAssertEqual(outcome.added, 0)
     XCTAssertEqual(library.load(), [])
-    XCTAssertTrue(ledger.load().rejected.contains("met-2"))
+    XCTAssertTrue(ledger.load().isRejected("met-2"))
   }
 
   func testNetworkFailureAddsNothingAndSaysSo() async {
@@ -120,7 +120,7 @@ final class ArtDiscoveryTests: XCTestCase {
     let outcome = await discovery(fetcher()).run(collection: collection, pairs: 4)
     XCTAssertEqual(outcome.added, 1)
     XCTAssertEqual(library.load().first?.credits?.light.id, "met-1")
-    XCTAssertTrue(ledger.load().rejected.contains("met-4"))
+    XCTAssertTrue(ledger.load().isRejected("met-4"))
   }
 
   // A second run never downloads previews of pieces already judged or rejected.
@@ -128,7 +128,7 @@ final class ArtDiscoveryTests: XCTestCase {
     // Only the dark piece's full image is too small, so nothing is added and the light
     // pieces stay judged in the ledger.
     _ = await discovery(fetcher(fullSizeOfDark: (50, 30))).run(collection: collection, pairs: 4)
-    XCTAssertNotNil(ledger.load().tones["met-1"])
+    XCTAssertNotNil(ledger.load().tone(of: "met-1"))
 
     var responses = fetcher().responses
     for id in 1...4 { responses[URL(string: "https://images.metmuseum.org/small/\(id).jpg")!] = nil }
@@ -136,8 +136,8 @@ final class ArtDiscoveryTests: XCTestCase {
     // met-2 was rejected for being too small; no dark piece is left, so nothing pairs, and no
     // preview was needed (they are gone from the stub, so a fetch would have failed silently).
     XCTAssertEqual(outcome.added, 0)
-    XCTAssertTrue(ledger.load().rejected.isSuperset(of: ["met-2", "met-3"]))
-    XCTAssertNotNil(ledger.load().tones["met-1"])
+    XCTAssertTrue(ledger.load().isRejected("met-2") && ledger.load().isRejected("met-3"))
+    XCTAssertNotNil(ledger.load().tone(of: "met-1"))
   }
 
   func testSameWorkFromTwoSourcesIsJudgedOnce() async {
@@ -150,8 +150,8 @@ final class ArtDiscoveryTests: XCTestCase {
      "objectURL":"https://www.metmuseum.org/art/collection/search/5"}
     """.utf8)
     _ = await discovery(StubFetcher(responses: responses)).run(collection: collection, pairs: 4)
-    XCTAssertNil(ledger.load().tones["met-5"])
-    XCTAssertFalse(ledger.load().rejected.contains("met-5"))
+    XCTAssertNil(ledger.load().tone(of: "met-5"))
+    XCTAssertFalse(ledger.load().isRejected("met-5"))
   }
 
   func testWallpaperIDIsSafeAsAFolderName() {
@@ -173,16 +173,37 @@ final class ArtDiscoveryTests: XCTestCase {
     try Data(#"{"nextCollection":2,"rejected":["met-9"]}"#.utf8).write(to: ledger.file)
     let state = ledger.load()
     XCTAssertEqual(state.nextCollection, 2)
-    XCTAssertEqual(state.rejected, ["met-9"])
-    XCTAssertEqual(state.tones, [:])
+    XCTAssertTrue(state.isRejected("met-9"))
+    XCTAssertNil(state.tone(of: "met-9"))
+  }
+
+  func testTrimDropsTheOldestMemoriesFirst() {
+    var state = ArtLedger.State()
+    let start = Date(timeIntervalSince1970: 0)
+    state.reject("old", at: start)
+    state.reject("new", at: start.addingTimeInterval(10))
+    state.remember("a-old", luminance: 0.1, at: start)
+    state.remember("z-new", luminance: 0.9, at: start.addingTimeInterval(10))
+    state.trim(to: 1)
+    XCTAssertTrue(state.isRejected("new"))
+    XCTAssertFalse(state.isRejected("old"))
+    XCTAssertEqual(state.tone(of: "z-new"), 0.9)
+    XCTAssertNil(state.tone(of: "a-old"))
   }
 
   func testTopUpSchedule() {
     let now = Date(timeIntervalSince1970: 1_000_000)
-    XCTAssertTrue(ArtSchedule.shouldTopUp(artCount: 0, lastRun: nil, now: now))
-    XCTAssertFalse(ArtSchedule.shouldTopUp(artCount: 0, lastRun: now.addingTimeInterval(-60), now: now))
-    XCTAssertTrue(ArtSchedule.shouldTopUp(artCount: 0, lastRun: now.addingTimeInterval(-ArtSchedule.interval), now: now))
-    XCTAssertFalse(ArtSchedule.shouldTopUp(artCount: ArtSchedule.target, lastRun: nil, now: now))
+    func due(_ count: Int, run: TimeInterval?, attempt: TimeInterval?) -> Bool {
+      ArtSchedule.shouldTopUp(artCount: count, lastRun: run.map { now.addingTimeInterval(-$0) },
+                              lastAttempt: attempt.map { now.addingTimeInterval(-$0) }, now: now)
+    }
+    XCTAssertTrue(due(0, run: nil, attempt: nil))
+    XCTAssertFalse(due(0, run: 60, attempt: 60))
+    XCTAssertTrue(due(0, run: ArtSchedule.interval, attempt: ArtSchedule.interval))
+    XCTAssertFalse(due(ArtSchedule.target, run: nil, attempt: nil))
+    // An attempt without network a minute ago: wait, even though no run has succeeded.
+    XCTAssertFalse(due(0, run: nil, attempt: 60))
+    XCTAssertTrue(due(0, run: nil, attempt: ArtSchedule.retryInterval))
   }
 
   func testOnlyAllowedHttpsHosts() {

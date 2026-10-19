@@ -41,7 +41,7 @@ struct ArtCandidate: Equatable, Sendable {
   let width: Int?
   let height: Int?
 
-  var workKey: String { ArtPicker.workKey(title: title, date: date) }
+  var workKey: String? { ArtPicker.workKey(title: title, date: date) }
 
   var credit: Credit {
     Credit(id: id, title: title, artist: artist, date: date, source: source.name,
@@ -69,5 +69,5 @@ struct Credit: Codable, Equatable, Sendable {
     [artist, date].filter { !$0.isEmpty }.joined(separator: ", ")
   }
 
-  var workKey: String { ArtPicker.workKey(title: title, date: date) }
+  var workKey: String? { ArtPicker.workKey(title: title, date: date) }
 }

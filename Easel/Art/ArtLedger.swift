@@ -1,10 +1,6 @@
 import Foundation
 import os
 
-extension Logger {
-  static let art = Logger(subsystem: "com.abiodunosagie.Easel", category: "Art")
-}
-
 // What Easel remembers between art runs: pieces it turned down, the brightness of pieces it
 // judged but has not used yet (so their previews are never downloaded twice), and which
 // collection is next.
@@ -12,28 +8,55 @@ struct ArtLedger: Sendable {
   // Each memory is capped so the file can't grow without end.
   static let maxEntries = 5000
 
+  // Every memory carries the time it was made, so trimming drops the oldest first.
+  struct Tone: Codable, Equatable, Sendable {
+    let luminance: Double
+    let at: Date
+  }
+
   struct State: Codable, Equatable, Sendable {
-    var rejected: Set<String> = []
-    var tones: [String: Double] = [:]
+    private(set) var rejected: [String: Date] = [:]
+    private(set) var tones: [String: Tone] = [:]
     var nextCollection = 0
 
     init() {}
 
-    // `tones` was added after the first saved ledgers; those decode with it empty.
+    // Older ledgers stored `rejected` as a list of ids and had no tones; they load as dated
+    // long ago, so they are the first to go when trimming.
     init(from decoder: Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
-      rejected = try container.decodeIfPresent(Set<String>.self, forKey: .rejected) ?? []
-      tones = try container.decodeIfPresent([String: Double].self, forKey: .tones) ?? [:]
+      if let dated = try? container.decodeIfPresent([String: Date].self, forKey: .rejected) {
+        rejected = dated
+      } else if let ids = try? container.decodeIfPresent([String].self, forKey: .rejected) {
+        rejected = Dictionary(ids.map { ($0, Date.distantPast) }, uniquingKeysWith: { first, _ in first })
+      }
+      tones = (try? container.decodeIfPresent([String: Tone].self, forKey: .tones)) ?? [:]
       nextCollection = try container.decodeIfPresent(Int.self, forKey: .nextCollection) ?? 0
     }
 
-    mutating func trim() {
-      if rejected.count > ArtLedger.maxEntries {
-        rejected = Set(rejected.sorted().suffix(ArtLedger.maxEntries))
+    func isRejected(_ id: String) -> Bool { rejected[id] != nil }
+
+    func tone(of id: String) -> Double? { tones[id]?.luminance }
+
+    mutating func reject(_ id: String, at now: Date = .now) {
+      rejected[id] = now
+      tones[id] = nil
+    }
+
+    mutating func remember(_ id: String, luminance: Double, at now: Date = .now) {
+      tones[id] = Tone(luminance: luminance, at: now)
+    }
+
+    mutating func forget(_ id: String) {
+      tones[id] = nil
+    }
+
+    mutating func trim(to limit: Int = ArtLedger.maxEntries) {
+      if rejected.count > limit {
+        rejected = Dictionary(uniqueKeysWithValues: rejected.sorted { $0.value > $1.value }.prefix(limit).map { ($0.key, $0.value) })
       }
-      if tones.count > ArtLedger.maxEntries {
-        let keep = Set(tones.keys.sorted().suffix(ArtLedger.maxEntries))
-        tones = tones.filter { keep.contains($0.key) }
+      if tones.count > limit {
+        tones = Dictionary(uniqueKeysWithValues: tones.sorted { $0.value.at > $1.value.at }.prefix(limit).map { ($0.key, $0.value) })
       }
     }
   }
@@ -74,20 +97,5 @@ struct ArtLedger: Sendable {
     var state = load()
     state.nextCollection = (state.nextCollection + 1) % count
     save(state)
-  }
-}
-
-// When Easel fetches art on its own, and how much.
-enum ArtSchedule {
-  // The library keeps at least this many art pairs; below it Easel fetches more on its own.
-  static let target = 24
-  // "Add Art Now" stops here, so the library can't grow without end.
-  static let maximum = 60
-  static let pairsPerRun = 4
-  // Automatic runs wait this long after the last one that reached the sources.
-  static let interval: TimeInterval = 6 * 60 * 60
-
-  static func shouldTopUp(artCount: Int, lastRun: Date?, now: Date) -> Bool {
-    artCount < target && now.timeIntervalSince(lastRun ?? .distantPast) >= interval
   }
 }

@@ -12,6 +12,7 @@ final class AppModel {
     static let changesDaily = "changesDaily"
     static let followMode = "followMode"
     static let lastArtRun = "lastArtRun"
+    static let lastArtAttempt = "lastArtAttempt"
     static let askedForLogin = "askedForLogin"
   }
 
@@ -189,16 +190,21 @@ final class AppModel {
   }
 
   private func topUpArt() {
-    let lastRun = defaults.object(forKey: Key.lastArtRun) as? Date
-    guard ArtSchedule.shouldTopUp(artCount: artCount, lastRun: lastRun, now: .now) else { return }
+    guard ArtSchedule.shouldTopUp(
+      artCount: artCount,
+      lastRun: defaults.object(forKey: Key.lastArtRun) as? Date,
+      lastAttempt: defaults.object(forKey: Key.lastArtAttempt) as? Date,
+      now: .now)
+    else { return }
     findArt(announce: false)
   }
 
   // Only a run that reached the sources counts: it starts the 6 hour wait and moves on to the
-  // next collection. A run without network leaves both, so the next wake tries again.
+  // next collection. A run without network leaves both; the next try waits 15 minutes.
   private func findArt(announce: Bool) {
     guard canAddArt else { return }
     isFindingArt = true
+    defaults.set(Date.now, forKey: Key.lastArtAttempt)
     if announce { message = "Looking for art…" }
     let ledger = ArtLedger.standard
     let collection = ledger.nextCollection(from: ArtCollection.all)

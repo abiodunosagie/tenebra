@@ -68,6 +68,10 @@ final class ArtPickerTests: XCTestCase {
     // Same title, different years: two different works (Rembrandt painted many self-portraits).
     XCTAssertNotEqual(ArtPicker.workKey(title: "Self-Portrait", date: "1660"),
                       ArtPicker.workKey(title: "Self-Portrait", date: "1669"))
+    // Nothing to tell works apart: no key, so nothing is dropped as a duplicate.
+    XCTAssertNil(ArtPicker.workKey(title: "Untitled", date: "1950"))
+    XCTAssertNil(ArtPicker.workKey(title: "", date: "1950"))
+    XCTAssertNil(ArtPicker.workKey(title: "Landscape", date: ""))
   }
 
   func testRequirementOnScreensWiderThanTheSourcesRender() {

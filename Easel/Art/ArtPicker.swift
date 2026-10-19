@@ -10,8 +10,7 @@ enum ArtPicker {
   static let minAspect = 1.2
 
   // The sources render at most 3400 to 3840 px wide. On screens wider than this the requirement
-  // is scaled down to it, accepting a slight enlargement rather than finding no art at all;
-  // the owner's 3024 px MacBook is unaffected.
+  // is scaled down to it, accepting a slight enlargement rather than finding no art at all.
   static let maxRequiredWidth = 3400.0
 
   static func required(for screen: CGSize) -> CGSize {
@@ -35,10 +34,13 @@ enum ArtPicker {
   // Two sources often hold the same painting, so pieces are compared by title and year,
   // letters and digits only. Artist names differ too much between sources to be part of the
   // key ("Rembrandt" vs "Rembrandt van Rijn"), and the year keeps a generic title like
-  // "Landscape" or "Self-Portrait" from shutting out every other work of that name.
-  static func workKey(title: String, date: String) -> String {
+  // "Landscape" or "Self-Portrait" from shutting out every other work of that name. Without a
+  // title, a year, or with an "Untitled" title, there is no key and no deduplication.
+  static func workKey(title: String, date: String) -> String? {
     let letters = String(title.lowercased().filter { $0.isLetter || $0.isNumber })
-    return "\(letters)|\(SourceParsers.firstYear(date))"
+    let year = SourceParsers.firstYear(date)
+    guard !letters.isEmpty, letters != "untitled", year.count == 4, Int(year) != nil else { return nil }
+    return "\(letters)|\(year)"
   }
 
   enum Tone: Equatable, Sendable { case light, dark }
