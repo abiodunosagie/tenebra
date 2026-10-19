@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     guard !isRunningTests else { return }
     statusItem = StatusItemController(model: AppModel.shared)
+    Hotkeys.install(model: AppModel.shared)
     AppModel.shared.start()
   }
 

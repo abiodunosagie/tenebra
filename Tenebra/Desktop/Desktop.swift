@@ -19,9 +19,15 @@ enum Desktop {
   // Returns how many screens refused the picture.
   @discardableResult
   static func apply(_ url: URL) -> Int {
+    apply(NSScreen.screens.map { ($0, url) })
+  }
+
+  // One picture per screen, for "Different Art on Each Screen".
+  @discardableResult
+  static func apply(_ assignments: [(NSScreen, URL)]) -> Int {
     let workspace = NSWorkspace.shared
     var failures = 0
-    for screen in NSScreen.screens {
+    for (screen, url) in assignments {
       if workspace.desktopImageURL(for: screen)?.standardizedFileURL == url.standardizedFileURL { continue }
       do {
         try workspace.setDesktopImageURL(url, for: screen, options: options)

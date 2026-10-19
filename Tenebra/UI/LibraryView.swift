@@ -7,6 +7,7 @@ struct LibraryView: View {
   @Environment(\.colorScheme) private var scheme
   // The piece on the wall; nil follows whatever is on the desktop.
   @State private var selectedID: String?
+  @State private var addingPainting = false
 
   private var shown: Wallpaper? {
     model.wallpapers.first { $0.id == selectedID } ?? model.current
@@ -46,6 +47,10 @@ struct LibraryView: View {
           set: { model.setFavouritesOnly($0) }))
           .toggleStyle(.checkbox)
       }
+      Button("Add a Painting…") { addingPainting = true }
+        .popover(isPresented: $addingPainting, arrowEdge: .bottom) {
+          AddPaintingView(model: model) { addingPainting = false; selectedID = nil }
+        }
       Button(model.isFindingArt ? "Finding art…" : "Add Art Now") { model.addArtNow() }
         .disabled(!model.canAddArt)
       Button("Next Wallpaper") { model.next() }

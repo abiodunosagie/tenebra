@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 
 // Tenebra's menu bar item. The menu is rebuilt each time it opens, so it always reflects the
 // library on disk and the current settings.
@@ -56,8 +57,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   }
 
   private func addControls(to menu: NSMenu) {
-    menu.addItem(action("Open Library…") { LibraryWindow.shared.show() })
-    menu.addItem(action("Next Wallpaper", enabled: model.wallpapers.count > 1) { [model] in model.next() })
+    let library = action("Open Library…") { LibraryWindow.shared.show() }
+    library.setShortcut(for: .openLibrary)
+    menu.addItem(library)
+    let next = action("Next Wallpaper", enabled: model.wallpapers.count > 1) { [model] in model.next() }
+    next.setShortcut(for: .nextWallpaper)
+    menu.addItem(next)
     menu.addItem(toggle("Change Every Day", on: model.changesDaily) { [model] in model.setChangesDaily(!model.changesDaily) })
     menu.addItem(followMenu())
     let favouritesOnly = toggle("Favourites Only", on: model.choices.favouritesOnly) { [model] in
@@ -65,6 +70,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
     favouritesOnly.isEnabled = !model.choices.favourites.isEmpty
     menu.addItem(favouritesOnly)
+    let perScreen = toggle("Different Art on Each Screen", on: model.differentPerScreen) { [model] in
+      model.setDifferentPerScreen(!model.differentPerScreen)
+    }
+    perScreen.isEnabled = NSScreen.screens.count > 1 || model.differentPerScreen
+    menu.addItem(perScreen)
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])

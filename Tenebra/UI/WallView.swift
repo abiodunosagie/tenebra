@@ -10,6 +10,10 @@ struct WallView: View {
   // Which version is on the wall; starts with the one the system appearance shows.
   @State private var showsDark: Bool?
   @State private var confirmingRemove = false
+  // The phone version of the piece on the wall, made in the background for "Send to iPhone".
+  @State private var phoneFile: URL?
+  // The story starts short so the painting stays large; "Read more" opens the rest.
+  @State private var storyOpen = false
 
   private var dark: Bool { showsDark ?? (scheme == .dark) }
 
@@ -27,6 +31,10 @@ struct WallView: View {
     }
     .padding(.horizontal, 36)
     .padding(.vertical, 28)
+    .task(id: dark) {
+      phoneFile = nil
+      phoneFile = await PhoneShare.file(for: wallpaper, dark: dark, library: model.library)
+    }
   }
 
   private var credit: Credit? { wallpaper.credit(dark: dark) }
@@ -45,6 +53,23 @@ struct WallView: View {
         Text(titleLine(credit.displayTitle, credit.date)).font(GalleryStyle.serif(17).italic())
         Text(credit.license)
           .font(.system(size: 12)).foregroundStyle(GalleryStyle.labelMuted)
+        if let about = credit.about {
+          // The museum label's paragraph, credited to where it came from.
+          Text(about)
+            .font(GalleryStyle.serif(13.5))
+            .lineSpacing(3)
+            .lineLimit(storyOpen ? nil : 4)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+          HStack(spacing: 10) {
+            if let source = credit.aboutSource {
+              Text("From \(source)").font(.system(size: 11)).foregroundStyle(GalleryStyle.labelMuted)
+            }
+            Button(storyOpen ? "Show less" : "Read more") { storyOpen.toggle() }
+              .buttonStyle(.borderless)
+              .font(.system(size: 11, weight: .medium))
+          }
+        }
       } else {
         Text(wallpaper.title).font(GalleryStyle.serif(17, .semibold))
         Text(wallpaper.source).font(.system(size: 12)).foregroundStyle(GalleryStyle.labelMuted)
@@ -81,25 +106,36 @@ struct WallView: View {
         }
       }
     } else {
-      HStack(spacing: 10) {
-        if wallpaper.hasDarkVersion {
-          Picker("Version", selection: Binding(get: { dark }, set: { showsDark = $0 })) {
-            Text("Light").tag(false)
-            Text("Dark").tag(true)
+      VStack(spacing: 10) {
+        HStack(spacing: 10) {
+          if wallpaper.hasDarkVersion {
+            Picker("Version", selection: Binding(get: { dark }, set: { showsDark = $0 })) {
+              Text("Light").tag(false)
+              Text("Dark").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
           }
-          .pickerStyle(.segmented)
-          .labelsHidden()
-          .fixedSize()
+          Spacer(minLength: 0)
+          Button(isFavourite ? "★ Favourite" : "☆ Favourite") { model.toggleFavourite(wallpaper.id) }
+          if !isCurrent {
+            Button("Show on Desktop") { model.show(wallpaper.id) }
+              .buttonStyle(.borderedProminent)
+          }
         }
-        Spacer(minLength: 0)
-        Button(isFavourite ? "★ Favourite" : "☆ Favourite") { model.toggleFavourite(wallpaper.id) }
-        if !isCurrent {
-          Button("Show on Desktop") { model.show(wallpaper.id) }
-            .buttonStyle(.borderedProminent)
+        // Secondary actions, quieter, on their own line.
+        HStack(spacing: 16) {
+          Spacer(minLength: 0)
+          if let phoneFile {
+            // macOS's own share menu: AirDrop to the iPhone, Messages, Photos, and so on.
+            ShareLink(item: phoneFile) { Text("Send to iPhone…") }
+              .buttonStyle(.borderless)
+          }
+          Button("Remove…") { confirmingRemove = true }
+            .buttonStyle(.borderless)
+            .foregroundStyle(GalleryStyle.warning(scheme))
         }
-        Button("Remove…") { confirmingRemove = true }
-          .buttonStyle(.borderless)
-          .foregroundStyle(GalleryStyle.warning(scheme))
       }
     }
   }

@@ -98,4 +98,14 @@ final class RotationTests: XCTestCase {
     XCTAssertEqual(next.currentID, "a")
     XCTAssertEqual(next.bag, ["b"])
   }
+
+  @MainActor
+  func testOtherScreensShowTheUpcomingWallpapers() {
+    XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: ["b", "c"], pool: ["a", "b", "c", "d"], count: 1), ["b"])
+    XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: ["b"], pool: ["a", "b", "c"], count: 2), ["b", "c"])
+    // The bag is empty at the end of a cycle: the pool fills in, never the current one.
+    XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: [], pool: ["a", "c"], count: 1), ["c"])
+    // Only one wallpaper in the library: every screen shows it.
+    XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: [], pool: ["a"], count: 2), ["a", "a"])
+  }
 }

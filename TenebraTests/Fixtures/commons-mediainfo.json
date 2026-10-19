@@ -1,0 +1,87 @@
+{
+ "entities": {
+  "M23594212": {
+   "id": "M23594212",
+   "statements": {
+    "P6243": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P6243",
+       "hash": "b2dca29da2cd4c106a5917514965af258914420e",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 2872723,
+         "id": "Q2872723"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "type": "statement",
+      "id": "M23594212$BC7F2E16-D9B9-4159-895D-5942A28C4C7E",
+      "rank": "normal"
+     }
+    ],
+    "P180": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P180",
+       "hash": "429a37f51d0e7c1c9724dc6aff0fda218b54dbd4",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 2872723,
+         "id": "Q2872723"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "type": "statement",
+      "id": "M23594212$9DBCE061-8AF2-41FB-A728-7E7B018F9A82",
+      "rank": "preferred"
+     },
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P180",
+       "hash": "8249a724e0f244d2c91a8b427bda9f71eac588e3",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 5598,
+         "id": "Q5598"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "type": "statement",
+      "id": "M23594212$4231124B-356B-4AB3-AF47-ED9FBD320842",
+      "rank": "preferred"
+     }
+    ],
+    "P170": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P170",
+       "hash": "0ead7d957d74832b21d890407b29e5e30b05b75b",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 5598,
+         "id": "Q5598"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "type": "statement",
+      "id": "M23594212$a9c48bfa-428c-fad9-4fa0-8821a79b74a5",
+      "rank": "preferred"
+     }
+    ]
+   }
+  }
+ }
+}

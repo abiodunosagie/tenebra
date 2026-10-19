@@ -15,8 +15,8 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
   var credits: Credits?
 
   struct Credits: Codable, Equatable, Sendable {
-    let light: Credit
-    let dark: Credit
+    var light: Credit
+    var dark: Credit
   }
 
   struct Frame: Codable, Equatable, Sendable {
@@ -25,6 +25,12 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
   }
 
   var hasDarkVersion: Bool { light != dark }
+
+  // A portrait hung on its own wall by PortraitComposer.
+  var isComposedPortrait: Bool { light == PortraitComposer.fileName }
+
+  // A painting to show whole on a phone (a landscape); portraits and photos fill the screen.
+  var keepsWholeOnPhone: Bool { credits != nil && !isComposedPortrait }
 
   func credit(dark: Bool) -> Credit? {
     credits.map { dark ? $0.dark : $0.light }

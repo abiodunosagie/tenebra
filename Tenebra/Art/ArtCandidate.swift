@@ -58,6 +58,13 @@ struct Credit: Codable, Equatable, Sendable {
   let source: String
   let license: String
   let page: String
+  // Filled in later by ArtNotes, where a source has them.
+  var about: String? = nil
+  var aboutSource: String? = nil
+  // The artist's date of birth, "1606-07-15", for art of the day.
+  var born: String? = nil
+  // True once ArtNotes has looked, found or not, so it never asks again.
+  var notesChecked: Bool? = nil
 
   // "Rembrandt, Self-Portrait, 1660" with empty parts left out.
   var line: String {

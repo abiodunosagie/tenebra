@@ -14,12 +14,18 @@ settings:
   configs:
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+packages:
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    from: 2.0.0
 targets:
   Tenebra:
     type: application
     platform: macOS
     sources:
       - path: Tenebra
+    dependencies:
+      - package: KeyboardShortcuts
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.abiodunosagie.Tenebra

@@ -14,6 +14,7 @@ final class AppModel {
     static let rotation = "rotation"
     static let changesDaily = "changesDaily"
     static let followMode = "followMode"
+    static let differentPerScreen = "differentPerScreen"
     static let lastArtRun = "lastArtRun"
     static let lastArtAttempt = "lastArtAttempt"
     static let askedForLogin = "askedForLogin"
@@ -28,6 +29,7 @@ final class AppModel {
   private(set) var wallpapers: [Wallpaper] = []
   private(set) var isImporting = false
   private(set) var isFindingArt = false
+  @ObservationIgnored private var isUpdatingNotes = false
   // One-off status line for the menu (import result, an error); cleared when the menu closes.
   private(set) var message: String?
   private(set) var choices = LibraryChoices()
@@ -52,9 +54,40 @@ final class AppModel {
   }
 
   // The dynamic file once it is built; until then the plain image for the current appearance.
-  var currentImageURL: URL? {
-    guard let current else { return nil }
-    return dynamicFiles.existing(for: current, preferred: followMode) ?? library.url(of: current, dark: isDark)
+  var currentImageURL: URL? { current.map(imageURL) }
+
+  private func imageURL(_ wallpaper: Wallpaper) -> URL {
+    dynamicFiles.existing(for: wallpaper, preferred: followMode) ?? library.url(of: wallpaper, dark: isDark)
+  }
+
+  // Stored so the menu and the window redraw when it changes.
+  private(set) var differentPerScreen = UserDefaults.standard.bool(forKey: Key.differentPerScreen)
+
+  func setDifferentPerScreen(_ enabled: Bool) {
+    differentPerScreen = enabled
+    defaults.set(enabled, forKey: Key.differentPerScreen)
+    apply()
+  }
+
+  // The main screen shows the current wallpaper; with "Different Art on Each Screen" the others
+  // show the next ones the rotation will deal, so each day every screen moves on together.
+  private func screenWallpapers(screens: Int) -> [Wallpaper] {
+    guard let current else { return [] }
+    guard differentPerScreen, screens > 1 else { return Array(repeating: current, count: screens) }
+    let byID = Dictionary(wallpapers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let upcoming = Self.upcomingIDs(after: current.id, bag: state.bag,
+                                    pool: choices.rotationIDs(from: wallpapers.map(\.id)), count: screens - 1)
+    return [current] + upcoming.map { byID[$0] ?? current }
+  }
+
+  // The next ids the bag will deal, topped up from the pool, never repeating the current one.
+  static func upcomingIDs(after current: String, bag: [String], pool: [String], count: Int) -> [String] {
+    var picked: [String] = []
+    for id in bag + pool where id != current && !picked.contains(id) && picked.count < count {
+      picked.append(id)
+    }
+    while picked.count < count { picked.append(picked.last ?? current) }
+    return picked
   }
 
   // What the current wallpaper changes with, for the menu. Says nothing until the file is built.
@@ -99,6 +132,7 @@ final class AppModel {
     // Every launch picks up scenes 24 Hour Wallpaper downloaded since.
     runImport(announce: .newScenesOnly)
     topUpArt()
+    refreshNotes()
   }
 
   // MARK: Rotation
@@ -109,7 +143,7 @@ final class AppModel {
     reload()
     guard !wallpapers.isEmpty else { return }
     if current == nil || (changesDaily && Rotation.isDue(state, now: .now)) {
-      advance()
+      if !hangArtOfTheDay() { advance() }
     } else {
       apply()
     }
@@ -132,9 +166,13 @@ final class AppModel {
   }
 
   func apply() {
-    if let current { buildDynamicFileIfNeeded(for: current) }
-    guard let url = currentImageURL else { return }
-    let failures = Desktop.apply(url)
+    // The main screen first: NSScreen.screens[0] is the one with the menu bar.
+    let screens = NSScreen.screens
+    let shown = screenWallpapers(screens: screens.count)
+    guard !shown.isEmpty else { return }
+    // One dynamic file builds at a time; each finished build calls apply() again for the next.
+    for wallpaper in shown { buildDynamicFileIfNeeded(for: wallpaper) }
+    let failures = Desktop.apply(zip(screens, shown.map(imageURL)).map { ($0, $1) })
     if failures > 0 {
       say("macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s").")
     }
@@ -310,7 +348,61 @@ final class AppModel {
           : "Couldn't reach the museums. Check the connection and try again.")
       }
       tick()
+      refreshNotes()
     }
+  }
+
+  // MARK: Your picks
+
+  func artPicks() -> ArtPicks {
+    ArtPicks(fetcher: WebFetcher(), library: library, screen: Self.largestScreen(), canvasAspect: Self.widestAspect())
+  }
+
+  // Hangs a painting the owner chose by name and puts it on the desktop straight away.
+  func addPick(_ candidate: ArtCandidate) async -> String? {
+    let picks = artPicks()
+    do {
+      let id = try await Task.detached(priority: .userInitiated) { try await picks.add(candidate) }.value
+      reload()
+      show(id)
+      refreshNotes()
+      return nil
+    } catch ArtPicks.PickError.tooSmall {
+      return "That scan is too small to fill your screen sharply. Try another result."
+    } catch ArtPicks.PickError.alreadyInLibrary {
+      return "That painting is already in your library."
+    } catch ArtPicks.PickError.unreachable {
+      return "Couldn't reach Wikimedia Commons. Check the connection and try again."
+    } catch {
+      return "That file couldn't be read. Try another result."
+    }
+  }
+
+  // Looks up stories and artist birthdays for art that hasn't been checked yet. One job at a
+  // time, and never while an art search is writing to the library.
+  private func refreshNotes() {
+    guard !isUpdatingNotes, !isFindingArt else { return }
+    isUpdatingNotes = true
+    let updater = ArtNotesUpdater(notes: ArtNotes(fetcher: WebFetcher()), library: library)
+    Task {
+      let updated = await Task.detached(priority: .utility) { await updater.run() }.value
+      isUpdatingNotes = false
+      if updated > 0 { reload() }
+    }
+  }
+
+  // On an artist's birthday, one of their paintings goes up instead of the next in rotation.
+  private func hangArtOfTheDay() -> Bool {
+    let today = Calendar.current.dateComponents([.month, .day], from: .now)
+    guard let month = today.month, let day = today.day,
+          let pick = ArtOfTheDay.pick(wallpapers, excluding: state.currentID, month: month, day: day)
+    else { return false }
+    state.currentID = pick.wallpaperID
+    state.changedAt = .now
+    saveState()
+    apply()
+    say("Today is \(pick.artist)'s birthday (born \(pick.bornYear)).")
+    return true
   }
 
   // The widest screen shape, for composed portraits (so no screen crops the painting itself).

@@ -11,7 +11,8 @@ protocol Fetching: Sendable {
 // hostile response can't fill memory or hang a download.
 struct WebFetcher: Fetching {
   static let userAgent = "Tenebra/0.1 (personal macOS wallpaper app)"
-  // Wikimedia's User-Agent policy asks for a contact; the other sources get no email.
+  // The Wikimedia projects (Commons, Wikidata, Wikipedia) ask for a contact in the User-Agent;
+  // the museums get no email.
   static let wikimediaUserAgent = "Tenebra/0.1 (personal macOS wallpaper app; abiodunosagie8@gmail.com)"
 
   static let allowedHosts: Set<String> = [
@@ -19,6 +20,8 @@ struct WebFetcher: Fetching {
     "openaccess-api.clevelandart.org", "openaccess-cdn.clevelandart.org",
     "api.smk.dk", "iip.smk.dk", "iip-thumb.smk.dk",
     "commons.wikimedia.org", "upload.wikimedia.org", "thumb.wikimedia.org",
+    // Painting stories and artist birthdays (ArtNotes).
+    "www.wikidata.org", "en.wikipedia.org",
   ]
 
   enum FetchError: Error, Equatable {
@@ -45,7 +48,9 @@ struct WebFetcher: Fetching {
 
   static func userAgent(for url: URL) -> String {
     let host = url.host ?? ""
-    return host == "wikimedia.org" || host.hasSuffix(".wikimedia.org") ? wikimediaUserAgent : userAgent
+    let wikimedia = ["wikimedia.org", "wikidata.org", "wikipedia.org"]
+      .contains { host == $0 || host.hasSuffix(".\($0)") }
+    return wikimedia ? wikimediaUserAgent : userAgent
   }
 
   func data(from url: URL, limit: Int) async throws -> Data {

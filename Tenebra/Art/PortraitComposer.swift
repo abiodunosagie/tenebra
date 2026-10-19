@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 // matches the painting's edge at every height), and the painting's sides feathered into it so
 // there is no seam. Nothing of the painting is cropped.
 enum PortraitComposer {
+  static let fileName = "portrait.jpg"
+
   // Fraction of the painting's width faded into the wall on each side.
   static let feather = 0.20
   // Museum scans often carry a sliver of frame or bare canvas at the edges; this much is trimmed

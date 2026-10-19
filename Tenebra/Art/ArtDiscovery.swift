@@ -246,7 +246,7 @@ struct ArtDiscovery: Sendable {
   }
 
   private func writePortrait(_ candidate: ArtCandidate, id: String, image: Data, collection: ArtCollection) throws {
-    let name = "portrait.jpg"
+    let name = PortraitComposer.fileName
     try writeFolder(id: id, files: [name: image], wallpaper: { id in
       Wallpaper(id: id, title: collection.name, source: "Art", light: name, dark: name,
                 credits: .init(light: candidate.credit, dark: candidate.credit))
@@ -307,9 +307,18 @@ enum ArtQueries {
 
   // Google Art Project scans are the museums' own high-resolution captures.
   static func wikimediaSearch(_ term: String, limit: Int) -> URL? {
+    commonsSearch("\(term) Google Art Project filew:>3000", limit: limit)
+  }
+
+  // A search the owner typed ("Vermeer Girl with a Pearl Earring"), any large file.
+  static func ownerSearch(_ text: String, limit: Int) -> URL? {
+    commonsSearch("\(text) filew:>2000", limit: limit)
+  }
+
+  private static func commonsSearch(_ search: String, limit: Int) -> URL? {
     components("https://commons.wikimedia.org/w/api.php", [
       "action": "query", "format": "json", "formatversion": "2", "generator": "search",
-      "gsrnamespace": "6", "gsrsearch": "\(term) Google Art Project filew:>3000", "gsrlimit": "\(limit)",
+      "gsrnamespace": "6", "gsrsearch": search, "gsrlimit": "\(limit)",
       "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": "\(SourceParsers.fullWidth)",
       "iiextmetadatafilter": "LicenseShortName|License|Artist|ObjectName|DateTimeOriginal",
     ])

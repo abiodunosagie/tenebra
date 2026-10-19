@@ -210,13 +210,15 @@ enum SourceParsers {
 
   // MARK: Text
 
-  static func stripHTML(_ html: String?) -> String {
+  static func stripHTML(_ html: String?, limit: Int = maxTextLength) -> String {
     guard let html else { return "" }
     var text = html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
     for (entity, character) in ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&lt;": "<", "&gt;": ">", "&nbsp;": " "] {
       text = text.replacingOccurrences(of: entity, with: character)
     }
-    return clean(text)
+    // A removed inline tag leaves a space before punctuation ("a <em>tronie</em>, a" -> "a tronie , a").
+    text = text.replacingOccurrences(of: #"\s+([,.;:!?)])"#, with: "$1", options: .regularExpression)
+    return clean(text, limit: limit)
   }
 
   // Strips a date at the end of a title: ", c. 1650-1659", " (1818)", ", ca. 1825–30".
@@ -236,14 +238,14 @@ enum SourceParsers {
 
   // Trims and collapses whitespace (including non-breaking spaces), drops control characters
   // and caps the length; nil becomes "".
-  static func clean(_ text: String?) -> String {
+  static func clean(_ text: String?, limit: Int = maxTextLength) -> String {
     let words = (text ?? "")
       .replacingOccurrences(of: "\u{00A0}", with: " ")
       .unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) }
       .map(String.init).joined()
       .split(whereSeparator: \.isWhitespace)
       .joined(separator: " ")
-    return words.count > maxTextLength ? String(words.prefix(maxTextLength - 1)) + "…" : words
+    return words.count > limit ? String(words.prefix(limit - 1)) + "…" : words
   }
 
   // Only https links are kept.
