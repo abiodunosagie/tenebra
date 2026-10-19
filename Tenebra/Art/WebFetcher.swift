@@ -22,6 +22,8 @@ struct WebFetcher: Fetching {
     "commons.wikimedia.org", "upload.wikimedia.org", "thumb.wikimedia.org",
     // Painting stories and artist birthdays (ArtNotes).
     "www.wikidata.org", "en.wikipedia.org",
+    // Sunrise, sunset and the weather in Lagos (Sky).
+    "api.open-meteo.com",
   ]
 
   enum FetchError: Error, Equatable {

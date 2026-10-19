@@ -79,6 +79,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     menu.addItem(toggle("Pause Motion on Battery", on: model.pausesMotionOnBattery) { [model] in
       model.setPausesMotionOnBattery(!model.pausesMotionOnBattery)
     })
+    menu.addItem(toggle("Dim at Night", on: model.dimsAtNight) { [model] in model.setDimsAtNight(!model.dimsAtNight) })
+    menu.addItem(toggle("Follow the Weather in \(Sky.place.name)", on: model.followsWeather) { [model] in
+      model.setFollowsWeather(!model.followsWeather)
+    })
+    if model.dimsAtNight || model.followsWeather { menu.addItem(label(Sky.credit)) }
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])

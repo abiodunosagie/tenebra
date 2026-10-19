@@ -1,15 +1,16 @@
 import AppKit
 
-// The slow drift: the picture creeps in and across over a minute and a half, then back, the way
-// a documentary camera moves over a painting. Every point of the path keeps the screen covered.
+// The slow drift: the picture creeps in and across over half an hour, then back, the way a
+// documentary camera moves over a painting, so slowly it is barely visible. Every point of the
+// path keeps the screen covered.
 struct DriftPath: Equatable {
   // How far in it zooms, and how much of the room that zoom leaves it travels across.
   static let zoom = 1.08
   static let travel = 0.8
-  static let duration = 90.0
-  // A few points a second needs no 120 Hz: a low frame rate keeps WindowServer nearly idle
-  // (measured: about 3% more than a still desktop, against 38% uncapped).
-  static let frameRate: (min: Float, max: Float, preferred: Float) = (8, 20, 15)
+  static let duration = 30.0 * 60
+  // A fraction of a point a second needs no 120 Hz: a low frame rate keeps WindowServer nearly
+  // idle (measured at 15 Hz: about 3% more than a still desktop, against 38% uncapped).
+  static let frameRate: (min: Float, max: Float, preferred: Float) = (4, 10, 6)
   // Each picture moves its own way: towards one of the four corners.
   static let directions: [(x: Double, y: Double)] = [(1, 1), (-1, 1), (1, -1), (-1, -1)]
 

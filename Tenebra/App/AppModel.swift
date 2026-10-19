@@ -10,13 +10,17 @@ import os
 final class AppModel {
   static let shared = AppModel()
 
-  private enum Key {
+  // Internal for the extensions in other files.
+  enum Key {
     static let rotation = "rotation"
     static let changesDaily = "changesDaily"
     static let followMode = "followMode"
     static let differentPerScreen = "differentPerScreen"
     static let slowDrift = "slowDrift"
     static let pauseOnBattery = "pauseOnBattery"
+    static let dimAtNight = "dimAtNight"
+    static let followWeather = "followWeather"
+    static let lastWeatherMood = "lastWeatherMood"
     static let lastArtRun = "lastArtRun"
     static let lastArtAttempt = "lastArtAttempt"
     static let askedForLogin = "askedForLogin"
@@ -45,6 +49,9 @@ final class AppModel {
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
   @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
   @ObservationIgnored private var timer: Timer?
+  @ObservationIgnored private var dimTimer: Timer?
+  @ObservationIgnored let skyService = Sky(fetcher: WebFetcher(), file: Sky.standardFile)
+  @ObservationIgnored private var isAskingSky = false
   // The pending auto-clear of the status line; a newer message cancels it.
   @ObservationIgnored private var messageClear: Task<Void, Never>?
 
@@ -147,6 +154,7 @@ final class AppModel {
 
   func start() {
     Migration.run()
+    startNightDim()
     MovingDesktop.shared.pausesOnBattery = pausesMotionOnBattery
     loadState()
     choices = choicesStore.load()
@@ -164,6 +172,7 @@ final class AppModel {
     runImport(announce: .newScenesOnly)
     topUpArt()
     refreshNotes()
+    refreshSky()
   }
 
   // MARK: Rotation
@@ -312,6 +321,27 @@ final class AppModel {
     choices = choices.togglingFavourite(id)
     choicesStore.save(choices)
   }
+
+  // One sky request at a time (AppModel+Sky).
+  func beginAskingSky() -> Bool {
+    guard !isAskingSky else { return false }
+    isAskingSky = true
+    return true
+  }
+
+  func endAskingSky() {
+    isAskingSky = false
+  }
+
+  func scheduleNightDim() {
+    dimTimer?.invalidate()
+    dimTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.updateNightDim() }
+    }
+  }
+
+  // The ids in the order the rotation will deal them next.
+  var rotationOrder: [String] { state.bag }
 
   // One loop download at a time (AppModel+Videos); false when one is already running.
   func beginAddingVideos() -> Bool {
@@ -579,6 +609,7 @@ final class AppModel {
       Task { @MainActor in
         self?.tick()
         self?.topUpArt()
+        self?.refreshSky()
       }
     }
     observers = [
@@ -593,7 +624,10 @@ final class AppModel {
     }
     // Backstop for a missed day change (for example a Mac that slept through midnight).
     timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
-      Task { @MainActor in self?.tick() }
+      Task { @MainActor in
+        self?.tick()
+        self?.refreshSky()
+      }
     }
   }
 
