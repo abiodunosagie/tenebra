@@ -113,3 +113,27 @@ final class RotationTests: XCTestCase {
     XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: ["x"], pool: ["a", "b"], count: 1), ["b"])
   }
 }
+
+final class FocusRoomTests: XCTestCase {
+  private func art(_ id: String, room: String) -> Wallpaper {
+    let credit = Credit(id: id, title: "t", artist: "", date: "", source: "", license: "", page: "")
+    return Wallpaper(id: id, title: room, source: "Art", light: "p", dark: "p", credits: .init(light: credit, dark: credit))
+  }
+
+  // A Focus room narrows the rotation to that room; a room with nothing in it (or none) leaves
+  // the usual rules, Favourites Only included.
+  @MainActor
+  func testFocusRoomNarrowsTheRotation() {
+    let wallpapers = [art("a", room: "Nocturnes"), art("b", room: "Quiet Interiors"), art("c", room: "Nocturnes")]
+    let ids = wallpapers.map(\.id)
+    var choices = LibraryChoices()
+    XCTAssertEqual(AppModel.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: "Nocturnes"), ["a", "c"])
+    XCTAssertEqual(AppModel.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: "Loops"), ids)
+    choices.favourites = ["b"]
+    choices.favouritesOnly = true
+    XCTAssertEqual(AppModel.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: nil), ["b"])
+    XCTAssertEqual(AppModel.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: "Favourites"), ["b"])
+    XCTAssertEqual(FocusRoom.quietInteriors.roomName, "Quiet Interiors")
+    XCTAssertEqual(FocusRoom.loops.roomName, VideoLoops.roomName)
+  }
+}

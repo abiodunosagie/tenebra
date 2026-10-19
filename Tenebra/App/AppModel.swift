@@ -21,6 +21,8 @@ final class AppModel {
     static let dimAtNight = "dimAtNight"
     static let followWeather = "followWeather"
     static let lastWeatherMood = "lastWeatherMood"
+    static let focusRoom = "focusRoom"
+    static let beforeFocus = "beforeFocus"
     static let lastArtRun = "lastArtRun"
     static let lastArtAttempt = "lastArtAttempt"
     static let askedForLogin = "askedForLogin"
@@ -110,7 +112,7 @@ final class AppModel {
     guard differentPerScreen, screens > 1 else { return Array(repeating: current, count: screens) }
     let byID = Dictionary(wallpapers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let upcoming = Self.upcomingIDs(after: current.id, bag: state.bag,
-                                    pool: choices.rotationIDs(from: wallpapers.map(\.id)), count: screens - 1)
+                                    pool: rotationPool(from: wallpapers.map(\.id)), count: screens - 1)
     return [current] + upcoming.compactMap { byID[$0] }
   }
 
@@ -290,7 +292,7 @@ final class AppModel {
   // The excluded wallpaper is dropped before the Favourites Only rule picks its set, so removing
   // the only favourite falls back to the whole library instead of to nothing.
   private func advance(excluding excluded: String? = nil) {
-    let ids = choices.rotationIDs(from: wallpapers.map(\.id).filter { $0 != excluded })
+    let ids = rotationPool(from: wallpapers.map(\.id).filter { $0 != excluded })
     guard !ids.isEmpty else {
       // Nothing left to show: forget the current one rather than point at a removed file.
       if excluded != nil, state.currentID == excluded {
@@ -337,6 +339,44 @@ final class AppModel {
     dimTimer?.invalidate()
     dimTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.updateNightDim() }
+    }
+  }
+
+  // MARK: Focus
+
+  // The room a Focus switched to (FocusFilter), kept across launches until the Focus ends.
+  var focusRoom: String? { defaults.string(forKey: Key.focusRoom) }
+
+  // What the rotation may show: the Focus room's wallpapers while a Focus asks for one (when it
+  // has any), then the Favourites Only rule.
+  func rotationPool(from ids: [String]) -> [String] {
+    Self.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: focusRoom)
+  }
+
+  static func rotationPool(from ids: [String], wallpapers: [Wallpaper], choices: LibraryChoices, focusRoom: String?) -> [String] {
+    if let focusRoom {
+      let rooms = LibraryRooms.rooms(wallpapers.filter { ids.contains($0.id) }, favourites: choices.favourites)
+      if let room = rooms.first(where: { $0.name == focusRoom }), !room.wallpaperIDs.isEmpty {
+        return ids.filter(room.wallpaperIDs.contains)
+      }
+    }
+    return choices.rotationIDs(from: ids)
+  }
+
+  // A Focus turning on shows the room straight away; turning off puts back what was showing.
+  func setFocusRoom(_ name: String?) {
+    guard name != focusRoom else { return }
+    reload()
+    if let name {
+      if focusRoom == nil { defaults.set(state.currentID, forKey: Key.beforeFocus) }
+      defaults.set(name, forKey: Key.focusRoom)
+      next()
+      say("Focus: \(name).")
+    } else {
+      defaults.removeObject(forKey: Key.focusRoom)
+      let before = defaults.string(forKey: Key.beforeFocus)
+      defaults.removeObject(forKey: Key.beforeFocus)
+      if let before, wallpapers.contains(where: { $0.id == before }) { show(before) } else { next() }
     }
   }
 
@@ -496,7 +536,7 @@ final class AppModel {
   // chosen from what the rotation may show (Favourites Only applies).
   private func hangArtOfTheDay() -> Bool {
     let today = Calendar.current.dateComponents([.month, .day], from: .now)
-    let eligible = Set(choices.rotationIDs(from: wallpapers.map(\.id)))
+    let eligible = Set(rotationPool(from: wallpapers.map(\.id)))
     guard let month = today.month, let day = today.day,
           let pick = ArtOfTheDay.pick(wallpapers.filter { eligible.contains($0.id) }, excluding: state.currentID,
                                       month: month, day: day)

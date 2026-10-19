@@ -51,7 +51,7 @@ extension AppModel {
     UserDefaults.standard.set(mood?.rawValue, forKey: Key.lastWeatherMood)
     guard followsWeather, let mood, mood.rawValue != last else { return }
     reload()
-    let pool = choices.rotationIDs(from: wallpapers.map(\.id))
+    let pool = rotationPool(from: wallpapers.map(\.id))
     let eligible = wallpapers.filter { pool.contains($0.id) }
     guard let id = WeatherPick.pick(eligible, order: rotationOrder, current: current?.id, mood: mood),
           let title = wallpapers.first(where: { $0.id == id }).map(displayTitle)
