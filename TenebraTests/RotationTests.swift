@@ -133,7 +133,16 @@ final class FocusRoomTests: XCTestCase {
     choices.favouritesOnly = true
     XCTAssertEqual(AppModel.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: nil), ["b"])
     XCTAssertEqual(AppModel.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: "Favourites"), ["b"])
-    XCTAssertEqual(FocusRoom.quietInteriors.roomName, "Quiet Interiors")
-    XCTAssertEqual(FocusRoom.loops.roomName, VideoLoops.roomName)
+    XCTAssertNil(AppModel.focusPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: nil))
+  }
+
+  // Every calm room a Focus can pick is a room the library really has, and the names shown in
+  // System Settings are the room names.
+  func testFocusRoomsExist() {
+    let rooms = Set(ArtCollection.all.map(\.name) + [VideoLoops.roomName, LibraryRooms.favouritesName])
+    for room in FocusRoom.allCases {
+      XCTAssertTrue(rooms.contains(room.roomName), room.roomName)
+      XCTAssertEqual(String(localized: FocusRoom.caseDisplayRepresentations[room]!.title), room.roomName)
+    }
   }
 }

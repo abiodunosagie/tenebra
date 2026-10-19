@@ -118,23 +118,11 @@ enum DesktopImage {
   // Decoded just large enough to fill `size` (a 5K painting decoded whole would hold up a
   // fade), never larger than the image itself.
   static func decode(_ url: URL, filling size: CGSize) -> CGImage? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          var width = properties[kCGImagePropertyPixelWidth] as? Double,
-          var height = properties[kCGImagePropertyPixelHeight] as? Double,
-          width > 0, height > 0
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let upright = ImageFiles.uprightSize(of: source)
     else { return nil }
-    // EXIF orientations 5 to 8 turn the image a quarter.
-    if let orientation = properties[kCGImagePropertyOrientation] as? Int, (5...8).contains(orientation) {
-      swap(&width, &height)
-    }
-    let longest = min(max(width, height), (max(size.width / width, size.height / height) * max(width, height)).rounded(.up))
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: Int(longest),
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    let longest = max(upright.width, upright.height)
+    let needed = (max(size.width / upright.width, size.height / upright.height) * longest).rounded(.up)
+    return ImageFiles.decode(source, longestSide: Int(min(longest, needed)))
   }
 
   // The same, off the main thread; cancelling the caller stops a decode that hasn't started.

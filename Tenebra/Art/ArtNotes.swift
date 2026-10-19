@@ -36,8 +36,7 @@ struct ArtNotes: Sendable {
   private func lookUp(_ credit: Credit) async throws -> Notes {
     // Met, Cleveland and Commons keys are numbers; anything else (a hand-edited meta.json) is
     // never put into a URL.
-    guard let parsed = ArtSource.parse(credit.id),
-          parsed.source == .smk || parsed.key.allSatisfy({ $0.isASCII && $0.isNumber })
+    guard let parsed = ArtSource.parse(credit.id), ArtSource.isSafeKey(parsed.key, for: parsed.source)
     else { return Notes() }
     let (source, key) = parsed
     switch source {

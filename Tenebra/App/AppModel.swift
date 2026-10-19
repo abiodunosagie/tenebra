@@ -10,8 +10,7 @@ import os
 final class AppModel {
   static let shared = AppModel()
 
-  // Internal for the extensions in other files.
-  enum Key {
+  private enum Key {
     static let rotation = "rotation"
     static let changesDaily = "changesDaily"
     static let followMode = "followMode"
@@ -54,6 +53,10 @@ final class AppModel {
   @ObservationIgnored private var dimTimer: Timer?
   @ObservationIgnored let skyService = Sky(fetcher: WebFetcher(), file: Sky.standardFile)
   @ObservationIgnored private var isAskingSky = false
+  // Until start() has loaded the rotation and the choices, a Focus change waits (FocusFilter).
+  @ObservationIgnored private var isStarted = false
+  private struct FocusChange { let room: String? }
+  @ObservationIgnored private var pendingFocus: FocusChange?
   // The pending auto-clear of the status line; a newer message cancels it.
   @ObservationIgnored private var messageClear: Task<Void, Never>?
 
@@ -88,6 +91,31 @@ final class AppModel {
 
   // Slow Drift: the art creeps in and across (MovingDesktop).
   private(set) var slowDrift = UserDefaults.standard.bool(forKey: Key.slowDrift)
+
+  // Night dimming and weather-aware pictures (AppModel+Sky); both on by default.
+  private(set) var dimsAtNight = UserDefaults.standard.object(forKey: Key.dimAtNight) as? Bool ?? true
+  private(set) var followsWeather = UserDefaults.standard.object(forKey: Key.followWeather) as? Bool ?? true
+
+  func setDimsAtNight(_ enabled: Bool) {
+    dimsAtNight = enabled
+    defaults.set(enabled, forKey: Key.dimAtNight)
+    updateNightDim()
+    if enabled { refreshSky() }
+  }
+
+  func setFollowsWeather(_ enabled: Bool) {
+    followsWeather = enabled
+    defaults.set(enabled, forKey: Key.followWeather)
+    // Starting again: the weather now counts as new.
+    lastWeatherMood = nil
+    if enabled { refreshSky() }
+  }
+
+  // The weather Tenebra last acted on (or saw while not following it).
+  var lastWeatherMood: String? {
+    get { defaults.string(forKey: Key.lastWeatherMood) }
+    set { defaults.set(newValue, forKey: Key.lastWeatherMood) }
+  }
 
   // Moving wallpaper holds still on battery unless the owner says otherwise. On by default.
   private(set) var pausesMotionOnBattery = UserDefaults.standard.object(forKey: Key.pauseOnBattery) as? Bool
@@ -161,6 +189,7 @@ final class AppModel {
     loadState()
     choices = choicesStore.load()
     library.removeScratchFolders()
+    ScanStore(fetcher: WebFetcher(), root: ScanStore.standardRoot).removeLeftovers()
     do {
       try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
     } catch {
@@ -175,6 +204,12 @@ final class AppModel {
     topUpArt()
     refreshNotes()
     refreshSky()
+    isStarted = true
+    // A Focus that changed while Tenebra was starting.
+    if let pending = pendingFocus {
+      pendingFocus = nil
+      setFocusRoom(pending.room)
+    }
   }
 
   // MARK: Rotation
@@ -303,7 +338,15 @@ final class AppModel {
       }
       return
     }
-    state = Rotation.advance(state, ids: ids, now: .now)
+    if let room = focusPool(from: ids) {
+      // A Focus room is a short visit: one of its pictures, while the daily cycle (bag and
+      // known ids) is kept for when the Focus ends.
+      let visit = Rotation.advance(RotationState(currentID: state.currentID), ids: room, now: .now)
+      state.currentID = visit.currentID
+      state.changedAt = visit.changedAt
+    } else {
+      state = Rotation.advance(state, ids: ids, now: .now)
+    }
     saveState()
     apply(changing: true)
   }
@@ -338,7 +381,7 @@ final class AppModel {
 
   func scheduleNightDim() {
     dimTimer?.invalidate()
-    dimTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+    dimTimer = Timer.scheduledTimer(withTimeInterval: NightCurve.step, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.updateNightDim() }
     }
   }
@@ -354,18 +397,29 @@ final class AppModel {
     Self.rotationPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: focusRoom)
   }
 
+  private func focusPool(from ids: [String]) -> [String]? {
+    Self.focusPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: focusRoom)
+  }
+
   static func rotationPool(from ids: [String], wallpapers: [Wallpaper], choices: LibraryChoices, focusRoom: String?) -> [String] {
-    if let focusRoom {
-      let rooms = LibraryRooms.rooms(wallpapers.filter { ids.contains($0.id) }, favourites: choices.favourites)
-      if let room = rooms.first(where: { $0.name == focusRoom }), !room.wallpaperIDs.isEmpty {
-        return ids.filter(room.wallpaperIDs.contains)
-      }
-    }
-    return choices.rotationIDs(from: ids)
+    focusPool(from: ids, wallpapers: wallpapers, choices: choices, focusRoom: focusRoom) ?? choices.rotationIDs(from: ids)
+  }
+
+  // The Focus room's wallpapers among `ids`, or nil when no Focus asks for a room (or it is empty).
+  static func focusPool(from ids: [String], wallpapers: [Wallpaper], choices: LibraryChoices, focusRoom: String?) -> [String]? {
+    guard let focusRoom else { return nil }
+    let rooms = LibraryRooms.rooms(wallpapers.filter { ids.contains($0.id) }, favourites: choices.favourites)
+    guard let room = rooms.first(where: { $0.name == focusRoom }), !room.wallpaperIDs.isEmpty else { return nil }
+    return ids.filter(room.wallpaperIDs.contains)
   }
 
   // A Focus turning on shows the room straight away; turning off puts back what was showing.
+  // Before start() has run (macOS can start Tenebra for a Focus), the change waits for it.
   func setFocusRoom(_ name: String?) {
+    guard isStarted else {
+      pendingFocus = FocusChange(room: name)
+      return
+    }
     guard name != focusRoom else { return }
     reload()
     if let name {

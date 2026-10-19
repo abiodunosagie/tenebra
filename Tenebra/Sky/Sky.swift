@@ -57,6 +57,11 @@ struct Sky: Sendable {
     return Report(fetchedAt: fetchedAt, weatherCode: code, isDay: isDay == 1, sunrises: rises, sunsets: sets)
   }
 
+  // Weather from more than two refreshes ago says nothing about now.
+  static func isFresh(_ report: Report, now: Date) -> Bool {
+    now.timeIntervalSince(report.fetchedAt) < 2 * refreshInterval
+  }
+
   func cached() -> Report? {
     guard let data = try? Data(contentsOf: file) else { return nil }
     return try? JSONDecoder().decode(Report.self, from: data)
@@ -79,7 +84,7 @@ struct Sky: Sendable {
       }
       return fresh
     } catch {
-      Logger.app.error("Asking Open-Meteo failed: \(String(describing: error), privacy: .public)")
+      Logger.app.error("Asking Open-Meteo failed: \(error.localizedDescription, privacy: .public)")
       return cached
     }
   }

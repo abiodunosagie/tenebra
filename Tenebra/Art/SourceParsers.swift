@@ -112,7 +112,7 @@ enum SourceParsers {
       else { return nil }
       // IIIF renders any width up to the native one; never ask it to enlarge.
       let renderWidth = min(width, fullWidth)
-      guard let image = url("\(iiif)/full/\(renderWidth),/0/default.jpg") else { return nil }
+      guard let image = iiifURL(iiif, width: renderWidth) else { return nil }
       let title = item.titles?.first { $0.language == "engelsk" }?.title ?? item.titles?.first?.title
       return ArtCandidate(
         id: "\(ArtSource.smk.idPrefix)-\(item.object_number)", source: .smk,
@@ -268,6 +268,11 @@ enum SourceParsers {
   static let pageHosts: Set<String> = [
     "www.metmuseum.org", "clevelandart.org", "www.clevelandart.org", "open.smk.dk", "commons.wikimedia.org",
   ]
+
+  // An IIIF image service's render of the whole picture `width` pixels wide.
+  static func iiifURL(_ service: String, width: Int) -> URL? {
+    url("\(service)/full/\(width),/0/default.jpg")
+  }
 
   static func pageURL(_ string: String?) -> URL? {
     guard let url = url(string), let host = url.host, pageHosts.contains(host) else { return nil }

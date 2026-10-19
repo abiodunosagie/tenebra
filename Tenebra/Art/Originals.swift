@@ -2,8 +2,8 @@ import Foundation
 
 // The largest scan each museum publishes, for Look Closer: Commons' original file (the
 // Rembrandt self-portrait is 12,243 x 15,859 px), SMK's IIIF render at full size, the Met's
-// original JPEG. Cleveland's larger file is a 100-500 MB TIFF, so its 3400 px print, already in
-// the library, is the closest look there is.
+// original JPEG. Cleveland's larger file is a 100-500 MB TIFF, so for Cleveland's paintings the
+// library's own 3400 px print is the closest look there is (lookupURL is nil, nothing is fetched).
 enum Originals {
   // Commons' Google Art Project scans run to about 200 MB.
   static let downloadLimit = 250 * 1024 * 1024
@@ -14,16 +14,16 @@ enum Originals {
 
   // The API answer that names the image, for a library credit id ("wm-23594212").
   static func lookupURL(for creditID: String) -> URL? {
-    guard let (source, key) = ArtSource.parse(creditID).map({ ($0.source, $0.key) }) else { return nil }
+    guard let (source, key) = ArtSource.parse(creditID).map({ ($0.source, $0.key) }),
+          ArtSource.isSafeKey(key, for: source)
+    else { return nil }
     switch source {
     case .wikimedia:
-      guard key.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
       return ArtQueries.components("https://commons.wikimedia.org/w/api.php", [
         "action": "query", "format": "json", "formatversion": "2", "prop": "imageinfo",
         "iiprop": "url|size", "pageids": key,
       ])
     case .met:
-      guard key.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
       return URL(string: "https://collectionapi.metmuseum.org/public/collection/v1/objects/\(key)")
     case .smk:
       return ArtQueries.components("https://api.smk.dk/api/v1/art/", ["object_number": key])
@@ -53,7 +53,7 @@ enum Originals {
       guard let item = try JSONDecoder().decode(Response.self, from: data).items?.first,
             let iiif = item.image_iiif_id, let width = item.image_width
       else { return nil }
-      url = URL(string: "\(iiif)/full/\(min(width, maxSide)),/0/default.jpg")
+      url = SourceParsers.iiifURL(iiif, width: min(width, maxSide))
     case .cleveland:
       url = nil
     }

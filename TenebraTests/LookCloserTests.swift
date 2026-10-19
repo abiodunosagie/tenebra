@@ -26,6 +26,59 @@ final class LookCloserTests: XCTestCase {
     XCTAssertNil(Originals.lookupURL(for: "video-1"))
   }
 
+  func testKeysAreChecked() {
+    XCTAssertTrue(ArtSource.isSafeKey("KMSsp448", for: .smk))
+    XCTAssertFalse(ArtSource.isSafeKey("X&y=z", for: .smk))
+    XCTAssertFalse(ArtSource.isSafeKey("12a", for: .met))
+    XCTAssertFalse(ArtSource.isSafeKey("", for: .wikimedia))
+    XCTAssertNil(Originals.lookupURL(for: "smk-KMS1&y=z"))
+  }
+
+  func testDrawLevelAndTiles() {
+    let pyramid = TilePyramid(width: 9264, height: 12_000, levels: 6)
+    XCTAssertEqual(pyramid.level(forScale: 2), 0)
+    XCTAssertEqual(pyramid.level(forScale: 0.5), 1)
+    XCTAssertEqual(pyramid.level(forScale: 0.2), 2)
+    XCTAssertEqual(pyramid.level(forScale: 0.001), 5)
+    XCTAssertEqual(pyramid.tiles(level: 0, clip: CGRect(x: 0, y: 0, width: 600, height: 100)).count, 2)
+    XCTAssertEqual(pyramid.tiles(level: 5, clip: CGRect(x: 0, y: 0, width: 9264, height: 12_000)).count, 1)
+    XCTAssertTrue(pyramid.tiles(level: 0, clip: CGRect(x: 20_000, y: 0, width: 10, height: 10)).isEmpty)
+  }
+
+  // A scan that can't be fetched is remembered for a day; a fetched one is cut and kept.
+  func testScanStore() async throws {
+    struct Stub: Fetching {
+      let files: [URL: Data]
+      func data(from url: URL, limit: Int) async throws -> Data {
+        guard let data = files[url] else { throw WebFetcher.FetchError.status(503) }
+        return data
+      }
+    }
+    let root = FileManager.default.temporaryDirectory.appending(path: "scans-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let failing = ScanStore(fetcher: Stub(files: [:]), root: root)
+    do {
+      _ = try await failing.fetchAndCut(creditID: "met-437397", key: "met-437397")
+      XCTFail("expected a failure")
+    } catch {}
+    XCTAssertTrue(failing.recentlyFailed("met-437397"))
+    XCTAssertFalse(failing.recentlyFailed("met-437397", now: .now.addingTimeInterval(ScanStore.retryAfter + 1)))
+
+    let context = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 800, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    let scan = try XCTUnwrap(PhoneComposer.jpeg(XCTUnwrap(context.makeImage())))
+    let lookup = try XCTUnwrap(Originals.lookupURL(for: "met-437397"))
+    let image = try XCTUnwrap(Originals.imageURL(for: "met-437397", in: fixture("met-object")))
+    let store = ScanStore(fetcher: Stub(files: [lookup: try fixture("met-object"), image: scan]), root: root)
+    let pyramid = try await store.fetchAndCut(creditID: "met-437397", key: "met-437397")
+    XCTAssertEqual(store.cached("met-437397"), pyramid)
+    XCTAssertEqual(pyramid.width, 1200)
+    // Nothing temporary is left behind.
+    let left = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(DynamicHEIC.scratchPrefix) }
+    XCTAssertEqual(left, [])
+  }
+
   func testPyramidGeometry() {
     XCTAssertEqual(TilePyramid.levels(width: 512, height: 300), 1)
     XCTAssertEqual(TilePyramid.levels(width: 12_000, height: 9_000), 6)

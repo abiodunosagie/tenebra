@@ -36,8 +36,19 @@ final class SkyTests: XCTestCase {
     XCTAssertEqual(dim("2026-10-20T06:10"), NightCurve.night * 22 / 45, accuracy: 0.01)
     XCTAssertEqual(dim("2026-10-20T06:32"), 0)
     XCTAssertEqual(dim("2026-10-20T09:00"), 0)
-    // No sunset yet in the report: no dimming.
-    XCTAssertEqual(NightCurve.dimming(at: lagos("2026-10-19T05:00"), sunrises: rises, sunsets: sets), 0)
+    // After midnight the report starts at today: last night's sunset is today's, a day earlier.
+    XCTAssertEqual(dim("2026-10-19T01:00"), NightCurve.night)
+    XCTAssertEqual(dim("2026-10-19T06:10"), NightCurve.night * 22 / 45, accuracy: 0.01)
+    // Days after the report (offline): the same times carry on, so midday stays clear.
+    XCTAssertEqual(dim("2026-10-25T12:00"), 0)
+    XCTAssertEqual(dim("2026-10-25T23:00"), NightCurve.night)
+    XCTAssertEqual(NightCurve.dimming(at: lagos("2026-10-19T12:00"), sunrises: [], sunsets: sets), 0)
+  }
+
+  func testOldWeatherIsNotActedOn() {
+    let report = Sky.Report(fetchedAt: lagos("2026-10-19T12:00"), weatherCode: 61, isDay: true, sunrises: [], sunsets: [])
+    XCTAssertTrue(Sky.isFresh(report, now: lagos("2026-10-19T13:00")))
+    XCTAssertFalse(Sky.isFresh(report, now: lagos("2026-10-19T15:00")))
   }
 
   func testWeatherMoods() {

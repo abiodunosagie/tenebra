@@ -10,6 +10,8 @@ enum FocusRoom: String, AppEnum {
   case favourites
 
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Room"
+  // Literal names here (App Intents reads them at build time); FocusRoomTests checks they match
+  // roomName.
   static let caseDisplayRepresentations: [FocusRoom: DisplayRepresentation] = [
     .nocturnes: "Nocturnes",
     .quietInteriors: "Quiet Interiors",
@@ -42,7 +44,7 @@ struct TenebraFocusFilter: SetFocusFilterIntent {
 
   var displayRepresentation: DisplayRepresentation {
     guard let room else { return "Tenebra" }
-    return DisplayRepresentation(title: "Tenebra", subtitle: "\(FocusRoom.caseDisplayRepresentations[room]?.title ?? "")")
+    return DisplayRepresentation(title: "Tenebra", subtitle: "\(room.roomName)")
   }
 
   func perform() async throws -> some IntentResult {

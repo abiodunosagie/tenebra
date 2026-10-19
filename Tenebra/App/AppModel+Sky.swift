@@ -2,30 +2,16 @@ import Foundation
 
 // The sky over Lagos: night dimming and weather-aware pictures (Sky, NightCurve, WeatherPick).
 extension AppModel {
-  var dimsAtNight: Bool { UserDefaults.standard.object(forKey: Key.dimAtNight) as? Bool ?? true }
-  var followsWeather: Bool { UserDefaults.standard.object(forKey: Key.followWeather) as? Bool ?? true }
-
-  func setDimsAtNight(_ enabled: Bool) {
-    UserDefaults.standard.set(enabled, forKey: Key.dimAtNight)
-    updateNightDim()
-  }
-
-  func setFollowsWeather(_ enabled: Bool) {
-    UserDefaults.standard.set(enabled, forKey: Key.followWeather)
-    // Starting again: the weather now counts as new.
-    UserDefaults.standard.removeObject(forKey: Key.lastWeatherMood)
-    if enabled { refreshSky() }
-  }
-
-  // Asks for the sky at most once an hour (Sky caches), then dims and follows the weather.
+  // Asks for the sky at most once an hour (Sky caches), then dims and follows the weather. Not
+  // at all while both are off.
   func refreshSky() {
-    guard beginAskingSky() else { return }
+    guard dimsAtNight || followsWeather, beginAskingSky() else { return }
     let sky = skyService
     Task {
       let report = await Task.detached(priority: .utility) { await sky.report() }.value
       endAskingSky()
       updateNightDim()
-      if let report { followWeather(report) }
+      if let report, Sky.isFresh(report, now: .now) { followWeather(report) }
     }
   }
 
@@ -44,12 +30,14 @@ extension AppModel {
   }
 
   // A new rainy spell, or a clear night falling, hangs a fitting picture once; the next daily
-  // change carries on as usual.
+  // change carries on as usual. The weather is remembered even while not following it, so
+  // turning following on acts only on a change from then (setFollowsWeather clears it).
   private func followWeather(_ report: Sky.Report) {
     let mood = WeatherPick.mood(weatherCode: report.weatherCode, isDay: report.isDay)
-    let last = UserDefaults.standard.string(forKey: Key.lastWeatherMood)
-    UserDefaults.standard.set(mood?.rawValue, forKey: Key.lastWeatherMood)
+    let last = lastWeatherMood
+    lastWeatherMood = mood?.rawValue
     guard followsWeather, let mood, mood.rawValue != last else { return }
+    // The library may have changed since the last look.
     reload()
     let pool = rotationPool(from: wallpapers.map(\.id))
     let eligible = wallpapers.filter { pool.contains($0.id) }

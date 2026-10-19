@@ -24,6 +24,16 @@ enum ArtSource: String, Codable, CaseIterable, Sendable {
     }
   }
 
+  // Met, Cleveland and Commons keys are numbers; SMK's are object numbers ("KMSsp448"). Only
+  // keys of that shape ever go into a request.
+  static func isSafeKey(_ key: String, for source: ArtSource) -> Bool {
+    guard !key.isEmpty else { return false }
+    switch source {
+    case .smk: return key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+    case .met, .cleveland, .wikimedia: return key.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+  }
+
   // "cma-152263" is Cleveland's artwork 152263; nil for an id no source made.
   static func parse(_ id: String) -> (source: ArtSource, key: String)? {
     let parts = id.split(separator: "-", maxSplits: 1).map(String.init)

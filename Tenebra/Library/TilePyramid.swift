@@ -35,6 +35,22 @@ struct TilePyramid: Codable, Equatable, Sendable {
     return CGRect(x: x, y: y, width: min(span, width - x), height: min(span, height - y))
   }
 
+  // The level to draw at when one level-0 pixel covers `scale` device pixels: the smallest level
+  // that still has a pixel for every device pixel.
+  func level(forScale scale: Double) -> Int {
+    scale >= 1 ? 0 : min(levels - 1, Int(floor(log2(1 / scale))))
+  }
+
+  // The tiles of `level` that `clip` (in level-0 pixels) touches.
+  func tiles(level: Int, clip: CGRect) -> [(column: Int, row: Int)] {
+    let span = CGFloat(Self.tileSize << level)
+    let (columns, rows) = grid(level: level)
+    let firstColumn = max(0, Int(clip.minX / span)), lastColumn = min(columns - 1, Int(clip.maxX / span))
+    let firstRow = max(0, Int(clip.minY / span)), lastRow = min(rows - 1, Int(clip.maxY / span))
+    guard firstColumn <= lastColumn, firstRow <= lastRow else { return [] }
+    return (firstRow...lastRow).flatMap { row in (firstColumn...lastColumn).map { (column: $0, row: row) } }
+  }
+
   static func tileName(level: Int, column: Int, row: Int) -> String { "\(level)-\(column)-\(row).jpg" }
 
   static func read(from folder: URL) -> TilePyramid? {
@@ -46,24 +62,28 @@ struct TilePyramid: Codable, Equatable, Sendable {
   // Each level is decoded from the source at its own size, so only one level is ever in memory.
   static func build(from source: URL, into folder: URL, maxSide: Int) throws -> TilePyramid {
     guard let image = CGImageSourceCreateWithURL(source as CFURL, nil),
-          let size = size(of: image)
+          let size = ImageFiles.uprightSize(of: image)
     else { throw CocoaError(.fileReadCorruptFile) }
     let fit = min(1, Double(maxSide) / Double(max(size.width, size.height)))
-    let width = Int((Double(size.width) * fit).rounded()), height = Int((Double(size.height) * fit).rounded())
+    let width = Int((size.width * fit).rounded()), height = Int((size.height * fit).rounded())
     let pyramid = TilePyramid(width: width, height: height, levels: levels(width: width, height: height))
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     for level in 0..<pyramid.levels {
       try autoreleasepool {
-        guard let picture = decode(image, side: max(width, height) >> level) else { throw CocoaError(.fileReadCorruptFile) }
-        // The level's own pixels per level-0 pixel (a decode may round a pixel either way).
-        let scale = Double(picture.width) / Double(pyramid.width)
+        guard let picture = ImageFiles.decode(image, longestSide: max(width, height) >> level)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        // The level's own pixels per level-0 pixel, across and down (a decode rounds each side).
+        let scaleX = Double(picture.width) / Double(pyramid.width)
+        let scaleY = Double(picture.height) / Double(pyramid.height)
         let (columns, rows) = pyramid.grid(level: level)
         for row in 0..<rows {
           for column in 0..<columns {
             let area = pyramid.rect(level: level, column: column, row: row)
-            let crop = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale)
+            let crop = CGRect(x: area.minX * scaleX, y: area.minY * scaleY, width: area.width * scaleX, height: area.height * scaleY)
               .integral.intersection(CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
-            guard let tile = picture.cropping(to: crop), let jpeg = PhoneComposer.jpeg(tile) else { continue }
+            // A missing tile would be a hole for good, so a failure fails the whole build.
+            guard let tile = picture.cropping(to: crop), let jpeg = PhoneComposer.jpeg(tile)
+            else { throw CocoaError(.fileWriteUnknown) }
             try jpeg.write(to: folder.appending(path: tileName(level: level, column: column, row: row)))
           }
         }
@@ -71,24 +91,5 @@ struct TilePyramid: Codable, Equatable, Sendable {
     }
     try JSONEncoder().encode(pyramid).write(to: folder.appending(path: infoFile), options: .atomic)
     return pyramid
-  }
-
-  // Upright pixel size (EXIF orientations 5 to 8 turn the picture a quarter).
-  private static func size(of source: CGImageSource) -> (width: Int, height: Int)? {
-    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let width = properties[kCGImagePropertyPixelWidth] as? Int,
-          let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0
-    else { return nil }
-    let turned = (properties[kCGImagePropertyOrientation] as? Int).map { (5...8).contains($0) } ?? false
-    return turned ? (height, width) : (width, height)
-  }
-
-  private static func decode(_ source: CGImageSource, side: Int) -> CGImage? {
-    CGImageSourceCreateThumbnailAtIndex(source, 0, [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: side,
-      kCGImageSourceShouldCacheImmediately: true,
-    ] as CFDictionary)
   }
 }

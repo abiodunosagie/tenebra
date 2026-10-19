@@ -10,6 +10,8 @@ struct Placard: Codable, Equatable, Sendable {
   // The room it hangs in, or where it came from.
   let room: String
 
+  // Must match com.apple.security.application-groups in Tenebra.entitlements and
+  // TenebraWidget.entitlements (team prefix, then the app's id).
   static let appGroup = "R87873B42W.com.abiodunosagie.Tenebra"
   static let file = "placard.json"
   static let image = "placard.jpg"

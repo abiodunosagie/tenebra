@@ -7,20 +7,35 @@ enum NightCurve {
   // How dark the night gets, and how long the change takes at each end.
   static let night = 0.35
   static let fade: TimeInterval = 45 * 60
+  // How often the level is worked out, and how long each change eases over: the same, so the
+  // dusk and dawn changes are one continuous glide.
+  static let step: TimeInterval = 60
+  private static let day: TimeInterval = 24 * 60 * 60
 
   // 0 by day; rising to `night` over the `fade` after sunset; falling back to 0 over the `fade`
-  // before sunrise. `sunsets` and `sunrises` come from the sky report, in time order.
+  // before sunrise. The report's days rarely include the sunset that began tonight (they start
+  // at midnight) or, after days offline, today at all, so each known time stands for the same
+  // time on every day: the nearest known one is moved by whole days (it drifts about a minute a
+  // day), which is all the curve needs.
   static func dimming(at now: Date, sunrises: [Date], sunsets: [Date]) -> Double {
-    guard let lastSunset = sunsets.last(where: { $0 <= now }) else { return 0 }
-    // The night that began at that sunset ends at the next sunrise after it.
-    guard let morning = sunrises.first(where: { $0 > lastSunset }) else {
-      // The report ends before the morning: hold the night once fully dark.
-      return night * min(1, now.timeIntervalSince(lastSunset) / fade)
-    }
-    guard now < morning else { return 0 }
-    let sinceSunset = now.timeIntervalSince(lastSunset)
-    let untilSunrise = morning.timeIntervalSince(now)
-    return night * min(1, sinceSunset / fade, untilSunrise / fade)
+    guard let sunset = latest(sunsets, atOrBefore: now), let sunrise = earliest(sunrises, after: sunset) else { return 0 }
+    guard now < sunrise else { return 0 }
+    return night * min(1, now.timeIntervalSince(sunset) / fade, sunrise.timeIntervalSince(now) / fade)
+  }
+
+  // The latest moment at or before `now` that falls a whole number of days from a known time.
+  static func latest(_ times: [Date], atOrBefore now: Date) -> Date? {
+    times.map { time in
+      time.addingTimeInterval((now.timeIntervalSince(time) / day).rounded(.down) * day)
+    }.max()
+  }
+
+  static func earliest(_ times: [Date], after moment: Date) -> Date? {
+    times.map { time in
+      var shifted = time.addingTimeInterval((moment.timeIntervalSince(time) / day).rounded(.up) * day)
+      if shifted <= moment { shifted.addTimeInterval(day) }
+      return shifted
+    }.min()
   }
 }
 
@@ -29,13 +44,10 @@ final class NightDim {
   static let shared = NightDim()
 
   private var windows: [CGDirectDisplayID: (window: NSWindow, layer: CALayer)] = [:]
-  private var level = 0.0
-  private var timer: Timer?
 
-  // Sets how dark every screen is, and follows screens that come and go. The change eases over a
-  // minute, so each step of the curve is invisible.
+  // Sets how dark every screen is, and follows screens that come and go. Each change eases over
+  // one step of the curve, so the steps don't show.
   func show(_ level: Double) {
-    self.level = level
     let screens = NSScreen.screens.compactMap { screen in DesktopWindow.displayID(of: screen).map { ($0, screen) } }
     let wanted = Set(screens.map(\.0))
     for (id, shown) in windows where !wanted.contains(id) {
@@ -52,7 +64,7 @@ final class NightDim {
       windows[id] = shown
       if shown.window.frame != screen.frame { shown.window.setFrame(screen.frame, display: false) }
       CATransaction.begin()
-      CATransaction.setAnimationDuration(60)
+      CATransaction.setAnimationDuration(NightCurve.step)
       shown.layer.opacity = Float(level)
       CATransaction.commit()
     }
