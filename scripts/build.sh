@@ -1,15 +1,15 @@
 #!/bin/zsh
-# Build Easel (Release), install it to /Applications and launch it.
+# Build Tenebra (Release), install it to /Applications and launch it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-app_name="Easel"
+app_name="Tenebra"
 mkdir -p build
 xcodegen generate --quiet
 
 xcodebuild \
-  -project Easel.xcodeproj \
-  -scheme Easel \
+  -project Tenebra.xcodeproj \
+  -scheme Tenebra \
   -configuration Release \
   -derivedDataPath build/DerivedData \
   -destination 'platform=macOS' \

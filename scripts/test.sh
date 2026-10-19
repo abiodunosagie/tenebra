@@ -8,8 +8,8 @@ mkdir -p build
 xcodegen generate --quiet
 
 xcodebuild test \
-  -project Easel.xcodeproj \
-  -scheme Easel \
+  -project Tenebra.xcodeproj \
+  -scheme Tenebra \
   -derivedDataPath build/DerivedData \
   -destination 'platform=macOS' \
   -allowProvisioningUpdates > build/test.log 2>&1 && result=0 || result=$?
