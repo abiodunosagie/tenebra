@@ -1,0 +1,64 @@
+import XCTest
+@testable import Easel
+
+final class WallpaperLibraryTests: XCTestCase {
+  private var library: WallpaperLibrary!
+
+  override func setUpWithError() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "EaselLibraryTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    library = WallpaperLibrary(root: root)
+  }
+
+  override func tearDownWithError() throws {
+    try? FileManager.default.removeItem(at: library.root)
+  }
+
+  // Writes a complete wallpaper folder: both images plus meta.json.
+  private func add(_ id: String, dark: String = "dark.heic") throws {
+    let folder = library.folder(for: id)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data().write(to: folder.appending(path: "light.heic"))
+    try Data().write(to: folder.appending(path: dark))
+    try library.writeMeta(Wallpaper(id: id, title: id, source: "test", light: "light.heic", dark: dark))
+  }
+
+  func testLoadsSortedById() throws {
+    try add("b")
+    try add("a")
+    XCTAssertEqual(library.load().map(\.id), ["a", "b"])
+    XCTAssertTrue(library.contains("a"))
+  }
+
+  func testRoundTripsMetaAndResolvesImages() throws {
+    try add("a")
+    let wallpaper = try XCTUnwrap(library.load().first)
+    XCTAssertEqual(wallpaper, Wallpaper(id: "a", title: "a", source: "test", light: "light.heic", dark: "dark.heic"))
+    XCTAssertEqual(library.url(of: wallpaper, dark: true).lastPathComponent, "dark.heic")
+    XCTAssertEqual(library.url(of: wallpaper, dark: false).lastPathComponent, "light.heic")
+  }
+
+  func testSkipsUnreadableMeta() throws {
+    try add("good")
+    let bad = library.folder(for: "bad")
+    try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
+    try Data("not json".utf8).write(to: bad.appending(path: WallpaperLibrary.metaFile))
+    XCTAssertEqual(library.load().map(\.id), ["good"])
+  }
+
+  func testSkipsFolderWhoseIdDoesNotMatch() throws {
+    try add("a")
+    try FileManager.default.moveItem(at: library.folder(for: "a"), to: library.folder(for: "renamed"))
+    XCTAssertEqual(library.load(), [])
+  }
+
+  func testSkipsWallpaperWhoseImageIsGone() throws {
+    try add("a")
+    try FileManager.default.removeItem(at: library.folder(for: "a").appending(path: "dark.heic"))
+    XCTAssertEqual(library.load(), [])
+  }
+
+  func testMissingRootIsAnEmptyLibrary() {
+    XCTAssertEqual(WallpaperLibrary(root: library.root.appending(path: "nope")).load(), [])
+  }
+}

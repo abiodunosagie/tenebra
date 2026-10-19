@@ -1,0 +1,5 @@
+build/
+build.log
+SESSION_GUIDE.md
+*.xcodeproj/
+.DS_Store

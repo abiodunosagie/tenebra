@@ -1,0 +1,53 @@
+name: Easel
+options:
+  bundleIdPrefix: com.abiodunosagie
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: R87873B42W
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    ENABLE_HARDENED_RUNTIME: YES
+  configs:
+    Release:
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+targets:
+  Easel:
+    type: application
+    platform: macOS
+    sources:
+      - path: Easel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abiodunosagie.Easel
+        PRODUCT_NAME: Easel
+        INFOPLIST_FILE: Easel/Resources/Info.plist
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_STRICT_CONCURRENCY: complete
+  EaselTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: EaselTests
+    dependencies:
+      - target: Easel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abiodunosagie.EaselTests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Easel.app/Contents/MacOS/Easel"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Easel:
+    build:
+      targets:
+        Easel: all
+        EaselTests: [test]
+    test:
+      targets:
+        - EaselTests
