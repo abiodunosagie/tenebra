@@ -154,6 +154,15 @@ final class ArtDiscoveryTests: XCTestCase {
     XCTAssertFalse(ledger.load().isRejected("met-5"))
   }
 
+  func testRemovedPaintingsAreNeverOfferedAgain() async {
+    var blocked = discovery(fetcher())
+    blocked.blocked = ["met-1", "met-4"]
+    let outcome = await blocked.run(collection: collection, pairs: 4)
+    // Without its bright pieces the dark one has no partner.
+    XCTAssertEqual(outcome.added, 0)
+    XCTAssertNil(ledger.load().tone(of: "met-1"))
+  }
+
   func testWallpaperIDIsSafeAsAFolderName() {
     XCTAssertEqual(ArtDiscovery.wallpaperID(light: "smk-KMS 9/16", dark: "wm-1"), "art-smk-KMS_9_16--wm-1")
   }

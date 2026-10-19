@@ -2,9 +2,10 @@ import XCTest
 @testable import Easel
 
 final class LibraryChoicesTests: XCTestCase {
-  private func art(_ id: String, room: String) -> Wallpaper {
+  // An art wallpaper's title is its collection name, which is the room it hangs in.
+  private func art(_ id: String, collection: String) -> Wallpaper {
     let credit = Credit(id: id, title: id, artist: "", date: "", source: "test", license: "pd", page: "")
-    return Wallpaper(id: id, title: room, source: "Art", light: "l", dark: "d", credits: .init(light: credit, dark: credit))
+    return Wallpaper(id: id, title: collection, source: "Art", light: "l", dark: "d", credits: .init(light: credit, dark: credit))
   }
 
   private func scene(_ id: String, title: String) -> Wallpaper {
@@ -13,7 +14,7 @@ final class LibraryChoicesTests: XCTestCase {
 
   func testRoomsOrder() {
     let rooms = LibraryRooms.rooms([
-      scene("s1", title: "Venice"), art("a2", room: "The Sea"), art("a1", room: "Nocturnes"), scene("s2", title: "Alabama"),
+      scene("s1", title: "Venice"), art("a2", collection: "The Sea"), art("a1", collection: "Nocturnes"), scene("s2", title: "Alabama"),
     ], favourites: ["s1", "a2"])
     XCTAssertEqual(rooms.map(\.name), ["Favourites", "Nocturnes", "The Sea", "24 Hour Wallpaper scenes"])
     XCTAssertEqual(rooms[0].wallpaperIDs, ["a2", "s1"])
@@ -21,7 +22,7 @@ final class LibraryChoicesTests: XCTestCase {
   }
 
   func testNoFavouritesRoomWithoutFavourites() {
-    XCTAssertEqual(LibraryRooms.rooms([art("a", room: "Nocturnes")], favourites: []).map(\.name), ["Nocturnes"])
+    XCTAssertEqual(LibraryRooms.rooms([art("a", collection: "Nocturnes")], favourites: []).map(\.name), ["Nocturnes"])
     XCTAssertEqual(LibraryRooms.rooms([], favourites: ["gone"]), [])
   }
 
@@ -61,5 +62,48 @@ final class LibraryChoicesTests: XCTestCase {
     let importer = SundialImporter(scenesFolder: temp.appending(path: "Scenes"), library: library, removed: ["sundial-rome_24h"])
     XCTAssertEqual(importer.importAll(), SundialImporter.ImportSummary())
     XCTAssertEqual(library.load(), [])
+  }
+
+  func testRemovingTheOnlyFavouriteTurnsFavouritesOnlyOff() {
+    var choices = LibraryChoices()
+    choices.favourites = ["a"]
+    choices.favouritesOnly = true
+    let wallpaper = art("a", collection: "Nocturnes")
+    let next = choices.removing(wallpaper)
+    XCTAssertEqual(next.removed, ["a"])
+    XCTAssertEqual(next.removedArt, ["a"])
+    XCTAssertEqual(next.favourites, [])
+    XCTAssertFalse(next.favouritesOnly)
+    // With the removed one gone, rotation can use everything left.
+    XCTAssertEqual(next.rotationIDs(from: ["b", "c"]), ["b", "c"])
+  }
+
+  func testRemovingKeepsOtherFavouritesAndTheirFilter() {
+    var choices = LibraryChoices()
+    choices.favourites = ["a", "b"]
+    choices.favouritesOnly = true
+    let next = choices.removing(scene("a", title: "Venice"))
+    XCTAssertEqual(next.favourites, ["b"])
+    XCTAssertTrue(next.favouritesOnly)
+    XCTAssertEqual(next.removedArt, [])
+  }
+
+  func testTogglingTheLastFavouriteOffTurnsFavouritesOnlyOff() {
+    var choices = LibraryChoices().togglingFavourite("a")
+    choices.favouritesOnly = true
+    XCTAssertEqual(choices.favourites, ["a"])
+    XCTAssertFalse(choices.togglingFavourite("a").favouritesOnly)
+  }
+
+  func testCorruptChoicesFileStartsFresh() throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "choices-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data("{not json".utf8).write(to: file)
+    XCTAssertEqual(ChoicesStore(file: file).load(), LibraryChoices())
+  }
+
+  func testRoomIDsNeverClash() {
+    let rooms = LibraryRooms.rooms([art("a", collection: "Favourites"), scene("s", title: "x")], favourites: ["a"])
+    XCTAssertEqual(Set(rooms.map(\.id)).count, rooms.count)
   }
 }

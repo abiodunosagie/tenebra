@@ -10,8 +10,9 @@ final class Thumbnails {
 
   private let cache = NSCache<NSString, NSImage>()
 
+  // Wall images are about 8 MB decoded, tiles under 1 MB; the cache holds about 160 MB.
   init() {
-    cache.countLimit = 300
+    cache.totalCostLimit = 160 * 1024 * 1024
   }
 
   func cached(_ url: URL, maxPixels: Int) -> NSImage? {
@@ -24,7 +25,7 @@ final class Thumbnails {
     let decoded = await Task.detached(priority: .userInitiated) { Self.decode(url, maxPixels: maxPixels) }.value
     guard let decoded else { return nil }
     let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
-    cache.setObject(image, forKey: key)
+    cache.setObject(image, forKey: key, cost: decoded.bytesPerRow * decoded.height)
     return image
   }
 

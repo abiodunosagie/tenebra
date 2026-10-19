@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 // The owner's own choices about the library, kept apart from the wallpapers themselves:
 // favourites, whether only favourites rotate, and what was removed for good (so the 24 Hour
@@ -7,8 +6,10 @@ import os
 struct LibraryChoices: Codable, Equatable, Sendable {
   var favourites: Set<String> = []
   var favouritesOnly = false
-  // Wallpaper ids and art credit ids.
+  // Wallpaper ids removed in the library window; the 24 Hour import skips them.
   var removed: Set<String> = []
+  // Paintings (art credit ids) removed with their wallpaper; the art search skips them.
+  var removedArt: Set<String> = []
 
   init() {}
 
@@ -18,6 +19,7 @@ struct LibraryChoices: Codable, Equatable, Sendable {
     favourites = try container.decodeIfPresent(Set<String>.self, forKey: .favourites) ?? []
     favouritesOnly = try container.decodeIfPresent(Bool.self, forKey: .favouritesOnly) ?? false
     removed = try container.decodeIfPresent(Set<String>.self, forKey: .removed) ?? []
+    removedArt = try container.decodeIfPresent(Set<String>.self, forKey: .removedArt) ?? []
   }
 
   // The ids rotation may pick from: the favourites when "Favourites Only" is on and at least one
@@ -27,63 +29,23 @@ struct LibraryChoices: Codable, Equatable, Sendable {
     let picked = ids.filter { favourites.contains($0) }
     return picked.isEmpty ? ids : picked
   }
-}
 
-struct ChoicesStore: Sendable {
-  let file: URL
-
-  static var standard: ChoicesStore {
-    ChoicesStore(file: WallpaperLibrary.standard.root.deletingLastPathComponent().appending(path: "choices.json"))
+  // The choices once a wallpaper is removed: it is out of the library and the favourites, its
+  // paintings are never fetched again, and "Favourites Only" switches off when no favourite is
+  // left (so a favourite added much later doesn't silently narrow the rotation to one picture).
+  func removing(_ wallpaper: Wallpaper) -> LibraryChoices {
+    var next = self
+    next.removed.insert(wallpaper.id)
+    next.favourites.remove(wallpaper.id)
+    if let credits = wallpaper.credits { next.removedArt.formUnion([credits.light.id, credits.dark.id]) }
+    if next.favourites.isEmpty { next.favouritesOnly = false }
+    return next
   }
 
-  func load() -> LibraryChoices {
-    guard let data = try? Data(contentsOf: file) else { return LibraryChoices() }
-    do {
-      return try JSONDecoder().decode(LibraryChoices.self, from: data)
-    } catch {
-      Logger.app.error("Library choices unreadable, starting fresh: \(error.localizedDescription, privacy: .public)")
-      return LibraryChoices()
-    }
-  }
-
-  func save(_ choices: LibraryChoices) {
-    do {
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-      try encoder.encode(choices).write(to: file, options: .atomic)
-    } catch {
-      Logger.app.error("Saving library choices failed: \(error.localizedDescription, privacy: .public)")
-    }
-  }
-}
-
-// The library as the window shows it: rooms, like a museum's.
-enum LibraryRooms {
-  struct Room: Equatable, Identifiable {
-    let name: String
-    let wallpaperIDs: [String]
-    var id: String { name }
-  }
-
-  static let favouritesName = "Favourites"
-
-  // Favourites first, then art by collection (alphabetical), then other sources (24 Hour
-  // scenes). Within a room, by title.
-  static func rooms(_ wallpapers: [Wallpaper], favourites: Set<String>) -> [Room] {
-    let sorted = wallpapers.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
-    var rooms: [Room] = []
-    let favourite = sorted.filter { favourites.contains($0.id) }.map(\.id)
-    if !favourite.isEmpty { rooms.append(Room(name: favouritesName, wallpaperIDs: favourite)) }
-
-    let art = Dictionary(grouping: sorted.filter { $0.credits != nil }, by: \.title)
-    for name in art.keys.sorted() {
-      rooms.append(Room(name: name, wallpaperIDs: art[name]!.map(\.id)))
-    }
-    let others = Dictionary(grouping: sorted.filter { $0.credits == nil }, by: \.source)
-    for source in others.keys.sorted() {
-      let name = source == SundialImporter.sourceName ? "\(source) scenes" : source
-      rooms.append(Room(name: name, wallpaperIDs: others[source]!.map(\.id)))
-    }
-    return rooms
+  func togglingFavourite(_ id: String) -> LibraryChoices {
+    var next = self
+    if next.favourites.remove(id) == nil { next.favourites.insert(id) }
+    if next.favourites.isEmpty { next.favouritesOnly = false }
+    return next
   }
 }

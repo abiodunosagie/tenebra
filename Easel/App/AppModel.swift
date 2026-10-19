@@ -88,7 +88,7 @@ final class AppModel {
       try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
     } catch {
       log.error("Creating the library folder failed: \(error.localizedDescription, privacy: .public)")
-      message = "Easel can't create its library folder."
+      say("Easel can't create its library folder.")
     }
     registerForLoginOnce()
     observe()
@@ -133,7 +133,7 @@ final class AppModel {
     guard let url = currentImageURL else { return }
     let failures = Desktop.apply(url)
     if failures > 0 {
-      message = "macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s")."
+      say("macOS didn't set the picture on \(failures) screen\(failures == 1 ? "" : "s").")
     }
   }
 
@@ -149,9 +149,28 @@ final class AppModel {
     if message == shown { message = nil }
   }
 
+  // Shows a status line in the menu and the library window. It clears itself after a while, so
+  // the window's header goes back to the library counts even if the menu is never opened.
+  private func say(_ text: String) {
+    message = text
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(12))
+      self?.clearMessage(ifShown: text)
+    }
+  }
+
+  // The excluded wallpaper is dropped before the Favourites Only rule picks its set, so removing
+  // the only favourite falls back to the whole library instead of to nothing.
   private func advance(excluding excluded: String? = nil) {
-    let ids = choices.rotationIDs(from: wallpapers.map(\.id)).filter { $0 != excluded }
-    guard !ids.isEmpty else { return }
+    let ids = choices.rotationIDs(from: wallpapers.map(\.id).filter { $0 != excluded })
+    guard !ids.isEmpty else {
+      // Nothing left to show: forget the current one rather than point at a removed file.
+      if excluded != nil, state.currentID == excluded {
+        state = RotationState()
+        saveState()
+      }
+      return
+    }
     state = Rotation.advance(state, ids: ids, now: .now)
     saveState()
     apply()
@@ -170,7 +189,7 @@ final class AppModel {
 
   func toggleFavourite(_ id: String) {
     guard wallpapers.contains(where: { $0.id == id }) else { return }
-    if choices.favourites.remove(id) == nil { choices.favourites.insert(id) }
+    choices = choices.togglingFavourite(id)
     choicesStore.save(choices)
   }
 
@@ -184,27 +203,20 @@ final class AppModel {
   // again. A wallpaper on the desktop is replaced first, so the desktop never points at a file
   // that has gone.
   func remove(_ id: String) {
-    guard let wallpaper = wallpapers.first(where: { $0.id == id }) else { return }
+    // Only an id the library itself produced (a folder name) can reach the Trash call below.
+    guard let wallpaper = wallpapers.first(where: { $0.id == id }), !id.contains("/"), id != ".", id != ".."
+    else { return }
+    choices = choices.removing(wallpaper)
+    choicesStore.save(choices)
     if state.currentID == id {
       advance(excluding: id)
     }
-    choices.removed.insert(id)
-    choices.favourites.remove(id)
-    if let credits = wallpaper.credits {
-      choices.removed.formUnion([credits.light.id, credits.dark.id])
-      let ledger = ArtLedger.standard
-      var ledgerState = ledger.load()
-      ledgerState.reject(credits.light.id)
-      ledgerState.reject(credits.dark.id)
-      ledger.save(ledgerState)
-    }
-    choicesStore.save(choices)
     NSWorkspace.shared.recycle([library.folder(for: id)]) { [weak self] _, error in
       Task { @MainActor in
         if let error {
-          self?.log.error("Moving \(id, privacy: .public) to the Trash failed: \(error.localizedDescription, privacy: .public)")
+          self?.log.error("Moving a wallpaper to the Trash failed: \(error.localizedDescription, privacy: .public)")
         }
-        self?.reload()
+        self?.tick()
       }
     }
   }
@@ -231,10 +243,11 @@ final class AppModel {
         }
       }.value
       building = nil
-      if case let .failure(error) = outcome {
+      // A wallpaper removed while its file was being built is gone; that is not a failure.
+      if case let .failure(error) = outcome, wallpapers.contains(where: { $0.id == wallpaper.id }) {
         failedBuilds.insert(job.destination)
         log.error("Building \(job.destination.lastPathComponent, privacy: .public) for \(wallpaper.id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-        message = "Couldn't prepare \(wallpaper.title); showing the plain image."
+        say("Couldn't prepare \(wallpaper.title); showing the plain image.")
       }
       apply()
     }
@@ -266,10 +279,11 @@ final class AppModel {
     guard canAddArt else { return }
     isFindingArt = true
     defaults.set(Date.now, forKey: Key.lastArtAttempt)
-    if announce { message = "Looking for art…" }
+    if announce { say("Looking for art…") }
     let ledger = ArtLedger.standard
     let collection = ledger.nextCollection(from: ArtCollection.all)
-    let discovery = ArtDiscovery(fetcher: WebFetcher(), library: library, ledger: ledger, screen: Self.largestScreen())
+    let discovery = ArtDiscovery(fetcher: WebFetcher(), library: library, ledger: ledger, screen: Self.largestScreen(),
+                                 blocked: choices.removedArt)
     Task {
       let outcome = await Task.detached(priority: .utility) {
         await discovery.run(collection: collection, pairs: ArtSchedule.pairsPerRun)
@@ -280,11 +294,11 @@ final class AppModel {
         ledger.advanceCollection(count: ArtCollection.all.count)
       }
       if outcome.added > 0 {
-        message = "Added \(outcome.added) art pair\(outcome.added == 1 ? "" : "s") from \(outcome.collection)"
+        say("Added \(outcome.added) art pair\(outcome.added == 1 ? "" : "s") from \(outcome.collection)")
       } else if announce {
-        message = outcome.reachedSources
+        say(outcome.reachedSources
           ? "No new art in \(outcome.collection) this time"
-          : "Couldn't reach the museums. Check the connection and try again."
+          : "Couldn't reach the museums. Check the connection and try again.")
       }
       tick()
     }
@@ -312,14 +326,14 @@ final class AppModel {
   private func runImport(announce: ImportAnnouncement) {
     guard !isImporting else { return }
     isImporting = true
-    if announce == .everything { message = "Importing \(SundialImporter.sourceName) scenes…" }
+    if announce == .everything { say("Importing \(SundialImporter.sourceName) scenes…") }
     let importer = SundialImporter(
       scenesFolder: SundialImporter.defaultScenesFolder, library: library, removed: choices.removed)
     Task {
       let result = await Task.detached(priority: .utility) { importer.importAll() }.value
       isImporting = false
       if announce == .everything || result.imported > 0 {
-        message = result.text
+        say(result.text)
       }
       tick()
     }
@@ -339,12 +353,12 @@ final class AppModel {
       }
     } catch {
       log.error("Changing the login item failed: \(error.localizedDescription, privacy: .public)")
-      message = "macOS didn't change the login item. Use System Settings > General > Login Items."
+      say("macOS didn't change the login item. Use System Settings > General > Login Items.")
       return false
     }
     // macOS can accept the item but hold it until the owner approves it in System Settings.
     if enabled, loginNeedsApproval {
-      message = "Approve Easel in System Settings > General > Login Items."
+      say("Approve Easel in System Settings > General > Login Items.")
       if userInitiated { SMAppService.openSystemSettingsLoginItems() }
     }
     return true

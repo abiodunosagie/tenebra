@@ -16,6 +16,9 @@ struct ArtDiscovery: Sendable {
   let ledger: ArtLedger
   // The largest screen in pixels; every piece must fill it (ArtPicker.covers).
   let screen: CGSize
+  // Paintings the owner removed; never offered again (choices.json, so a ledger trim can't
+  // bring them back).
+  var blocked: Set<String> = []
   // SMK's rate limit is undocumented; one request a second (searches, previews and images
   // alike) keeps Easel polite.
   var smkPause: Duration = .seconds(1)
@@ -37,7 +40,7 @@ struct ArtDiscovery: Sendable {
   func run(collection: ArtCollection, pairs limit: Int) async -> Outcome {
     var state = ledger.load()
     let credits = library.load().flatMap { [$0.credits?.light, $0.credits?.dark].compactMap { $0 } }
-    let (candidates, reached) = await gather(collection, skipping: Set(credits.map(\.id)), state: state)
+    let (candidates, reached) = await gather(collection, skipping: Set(credits.map(\.id)).union(blocked), state: state)
     var judged = await judge(candidates, claimed: Set(credits.compactMap(\.workKey)), state: &state)
     let added = await pairAndWrite(&judged, limit: limit, collection: collection, state: &state)
     state.trim()

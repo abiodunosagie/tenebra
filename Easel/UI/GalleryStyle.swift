@@ -21,9 +21,10 @@ enum GalleryStyle {
     scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
   }
 
+  // The label card is light in both appearances, so it uses the light-mode ink.
   static let label = Color(red: 0.953, green: 0.933, blue: 0.894)
-  static let labelInk = Color(red: 0.118, green: 0.102, blue: 0.082)
-  static let labelMuted = Color(red: 0.357, green: 0.325, blue: 0.290)
+  static let labelInk = ink(.light)
+  static let labelMuted = muted(.light)
   static let labelEdge = Color(red: 0.847, green: 0.816, blue: 0.761)
   static func warning(_ scheme: ColorScheme) -> Color {
     scheme == .dark ? Color(red: 0.95, green: 0.47, blue: 0.42) : Color(red: 0.62, green: 0.16, blue: 0.12)

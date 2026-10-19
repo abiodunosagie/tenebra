@@ -64,6 +64,11 @@ struct WallpaperLibrary: Sendable {
       && FileManager.default.fileExists(atPath: resolved)
   }
 
+  // The dark image when one exists and dark is wanted, otherwise the light one.
+  func url(of wallpaper: Wallpaper, prefersDark: Bool) -> URL {
+    url(of: wallpaper, dark: prefersDark && wallpaper.hasDarkVersion)
+  }
+
   func url(of wallpaper: Wallpaper, dark: Bool) -> URL {
     url(of: wallpaper, path: dark ? wallpaper.dark : wallpaper.light)
   }

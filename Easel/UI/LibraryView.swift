@@ -61,7 +61,7 @@ struct LibraryView: View {
     if let message = model.message { return message }
     let art = model.artCount
     let scenes = model.wallpapers.count - art
-    return "\(art) art pair\(art == 1 ? "" : "s"), \(scenes) scene\(scenes == 1 ? "" : "s")"
+    return "\(art) artwork\(art == 1 ? "" : "s"), \(scenes) scene\(scenes == 1 ? "" : "s")"
   }
 
   private var emptyWall: some View {
@@ -92,8 +92,12 @@ struct LibraryImage: View {
     }
     .animation(.easeOut(duration: 0.25), value: image != nil)
     .task(id: url) {
+      // A new picture starts blank, never showing the previous one while it decodes.
       image = Thumbnails.shared.cached(url, maxPixels: maxPixels)
-      if image == nil { image = await Thumbnails.shared.image(url, maxPixels: maxPixels) }
+      guard image == nil else { return }
+      let decoded = await Thumbnails.shared.image(url, maxPixels: maxPixels)
+      // A slower decode for a picture the view no longer shows must not land on top.
+      if !Task.isCancelled { image = decoded }
     }
   }
 }

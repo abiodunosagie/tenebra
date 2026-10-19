@@ -150,4 +150,11 @@ final class SourceParsersTests: XCTestCase {
     XCTAssertEqual(SourceParsers.withoutTrailingDate("1812"), "1812")
     XCTAssertEqual(SourceParsers.withoutTrailingDate("The Year 1812 in Moscow"), "The Year 1812 in Moscow")
   }
+
+  func testCreditDisplayTitleDropsARepeatedDate() {
+    let credit = Credit(id: "x", title: "River Landscape by Moonlight, c. 1650-1659", artist: "Aert van der Neer",
+                        date: "1650", source: "test", license: "pd", page: "")
+    XCTAssertEqual(credit.displayTitle, "River Landscape by Moonlight")
+    XCTAssertEqual(credit.byline, "Aert van der Neer, 1650")
+  }
 }

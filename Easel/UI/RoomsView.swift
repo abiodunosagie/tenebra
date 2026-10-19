@@ -1,50 +1,66 @@
 import SwiftUI
 
 // The rest of the library, in rooms: Favourites, each art collection, then the 24 Hour scenes.
-// Each room is one row that scrolls sideways. Click a piece to hang it on the wall, double-click
-// to put it on the desktop.
+// Each room is one row that scrolls sideways. Click a piece to hang it on the wall; double-click
+// or right-click to put it on the desktop.
 struct RoomsView: View {
   let model: AppModel
   let selectedID: String?
   let select: (String) -> Void
-  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     let byID = Dictionary(model.wallpapers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     ScrollView(.vertical) {
       LazyVStack(alignment: .leading, spacing: 30) {
         ForEach(LibraryRooms.rooms(model.wallpapers, favourites: model.choices.favourites)) { room in
-          VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-              Text(room.name).font(GalleryStyle.serif(18, .semibold))
-              Text("\(room.wallpaperIDs.count)").font(.system(size: 13)).foregroundStyle(GalleryStyle.muted(scheme))
-            }
-            .padding(.horizontal, 28)
-            ScrollView(.horizontal, showsIndicators: false) {
-              LazyHStack(alignment: .top, spacing: 16) {
-                ForEach(room.wallpaperIDs, id: \.self) { id in
-                  if let wallpaper = byID[id] {
-                    Button { select(id) } label: {
-                      Tile(model: model, wallpaper: wallpaper, selected: id == selectedID)
-                    }
-                    .buttonStyle(.plain)
-                    .simultaneousGesture(TapGesture(count: 2).onEnded { model.show(id) })
-                    .contextMenu {
-                      Button("Show on Desktop") { model.show(id) }
-                      Button(model.choices.favourites.contains(id) ? "Remove from Favourites" : "Add to Favourites") {
-                        model.toggleFavourite(id)
-                      }
-                    }
-                  }
-                }
-              }
-              .padding(.horizontal, 28)
-              .padding(.vertical, 4)
-            }
-          }
+          RoomRow(model: model, room: room, wallpapers: room.wallpaperIDs.compactMap { byID[$0] },
+                  selectedID: selectedID, select: select)
         }
       }
       .padding(.vertical, 24)
+    }
+  }
+}
+
+private struct RoomRow: View {
+  let model: AppModel
+  let room: LibraryRooms.Room
+  let wallpapers: [Wallpaper]
+  let selectedID: String?
+  let select: (String) -> Void
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(room.name).font(GalleryStyle.serif(18, .semibold))
+        Text("\(wallpapers.count)").font(.system(size: 13)).foregroundStyle(GalleryStyle.muted(scheme))
+      }
+      .padding(.horizontal, 28)
+      ScrollView(.horizontal, showsIndicators: false) {
+        LazyHStack(alignment: .top, spacing: 16) {
+          ForEach(wallpapers) { wallpaper in
+            tile(wallpaper)
+          }
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 4)
+      }
+    }
+  }
+
+  private func tile(_ wallpaper: Wallpaper) -> some View {
+    let id = wallpaper.id
+    return Button { select(id) } label: {
+      Tile(model: model, wallpaper: wallpaper, selected: id == selectedID)
+    }
+    .buttonStyle(.plain)
+    .simultaneousGesture(TapGesture(count: 2).onEnded { model.show(id) })
+    .contextMenu {
+      Button("Show on Desktop") { model.show(id) }
+      Button(model.choices.favourites.contains(id) ? "Remove from Favourites" : "Add to Favourites") {
+        model.toggleFavourite(id)
+      }
     }
   }
 }
@@ -55,14 +71,11 @@ private struct Tile: View {
   let selected: Bool
   @Environment(\.colorScheme) private var scheme
 
-  private var credit: Credit? {
-    wallpaper.credits.map { scheme == .dark ? $0.dark : $0.light }
-  }
+  private var credit: Credit? { wallpaper.credit(dark: scheme == .dark) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      LibraryImage(url: model.library.url(of: wallpaper, dark: scheme == .dark && wallpaper.hasDarkVersion),
-                   maxPixels: 480, fill: true)
+      LibraryImage(url: model.library.url(of: wallpaper, prefersDark: scheme == .dark), maxPixels: 480, fill: true)
         .frame(width: 208, height: 132)
         .clipped()
         .overlay(Rectangle().stroke(selected ? GalleryStyle.ink(scheme) : GalleryStyle.rule(scheme),

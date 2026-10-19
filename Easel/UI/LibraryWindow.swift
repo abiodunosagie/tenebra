@@ -14,6 +14,7 @@ final class LibraryWindow {
     self.window = window
     // A hidden app (Cmd-H, or "Hide Others" from another app) keeps its windows hidden too.
     NSApp.unhide(nil)
+    if window.isMiniaturized { window.deminiaturize(nil) }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }

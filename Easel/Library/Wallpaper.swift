@@ -25,6 +25,10 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
   }
 
   var hasDarkVersion: Bool { light != dark }
+
+  func credit(dark: Bool) -> Credit? {
+    credits.map { dark ? $0.dark : $0.light }
+  }
 }
 
 // The part of the day a 24 Hour Wallpaper frame belongs to, in the order the day runs.

@@ -15,7 +15,7 @@ struct WallView: View {
 
   var body: some View {
     VStack(spacing: 22) {
-      LibraryImage(url: model.library.url(of: wallpaper, dark: dark && wallpaper.hasDarkVersion), maxPixels: 1800)
+      LibraryImage(url: model.library.url(of: wallpaper, prefersDark: dark), maxPixels: 1800)
         .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.28), radius: 18, y: 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .id(dark)
@@ -29,9 +29,7 @@ struct WallView: View {
     .padding(.vertical, 28)
   }
 
-  private var credit: Credit? {
-    wallpaper.credits.map { dark ? $0.dark : $0.light }
-  }
+  private var credit: Credit? { wallpaper.credit(dark: dark) }
 
   private var isCurrent: Bool { model.current?.id == wallpaper.id }
 
