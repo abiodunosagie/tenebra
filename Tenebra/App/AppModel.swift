@@ -220,6 +220,7 @@ final class AppModel {
     guard !shown.isEmpty else { return }
     // One dynamic file builds at a time; each finished build calls apply() again for the next.
     for wallpaper in shown { buildDynamicFileIfNeeded(for: wallpaper) }
+    if let current { PlacardWriter.update(current, image: plainImageURL(current), credit: currentCredit) }
     let assignments = zip(screens, shown.map(imageURL)).map { ($0, $1) }
     let commit = { [weak self] in
       let failures = Desktop.apply(assignments)

@@ -24,8 +24,11 @@ targets:
     platform: macOS
     sources:
       - path: Tenebra
+      - path: Shared
     dependencies:
       - package: KeyboardShortcuts
+      - target: TenebraWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.abiodunosagie.Tenebra
@@ -36,6 +39,23 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_STRICT_CONCURRENCY: complete
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Tenebra/Resources/Tenebra.entitlements
+  TenebraWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: TenebraWidget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abiodunosagie.Tenebra.Widget
+        PRODUCT_NAME: TenebraWidget
+        INFOPLIST_FILE: TenebraWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TenebraWidget/TenebraWidget.entitlements
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_STRICT_CONCURRENCY: complete
   TenebraTests:
     type: bundle.unit-test
     platform: macOS
