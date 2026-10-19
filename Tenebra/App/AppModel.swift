@@ -77,13 +77,16 @@ final class AppModel {
     let byID = Dictionary(wallpapers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let upcoming = Self.upcomingIDs(after: current.id, bag: state.bag,
                                     pool: choices.rotationIDs(from: wallpapers.map(\.id)), count: screens - 1)
-    return [current] + upcoming.map { byID[$0] ?? current }
+    return [current] + upcoming.compactMap { byID[$0] }
   }
 
   // The next ids the bag will deal, topped up from the pool, never repeating the current one.
+  // Bag entries no longer in the pool (removed, or outside Favourites Only) are skipped, as
+  // Rotation.advance skips them.
   static func upcomingIDs(after current: String, bag: [String], pool: [String], count: Int) -> [String] {
+    let eligible = Set(pool)
     var picked: [String] = []
-    for id in bag + pool where id != current && !picked.contains(id) && picked.count < count {
+    for id in bag.filter(eligible.contains) + pool where id != current && !picked.contains(id) && picked.count < count {
       picked.append(id)
     }
     while picked.count < count { picked.append(picked.last ?? current) }
@@ -236,6 +239,12 @@ final class AppModel {
     choicesStore.save(choices)
   }
 
+  // Takes a painting off the removed lists, for when the owner chooses it again.
+  func restore(_ id: String, artID: String) {
+    choices = choices.restoring(id, artID: artID)
+    choicesStore.save(choices)
+  }
+
   func setFavouritesOnly(_ enabled: Bool) {
     choices.favouritesOnly = enabled
     choicesStore.save(choices)
@@ -352,35 +361,9 @@ final class AppModel {
     }
   }
 
-  // MARK: Your picks
-
-  func artPicks() -> ArtPicks {
-    ArtPicks(fetcher: WebFetcher(), library: library, screen: Self.largestScreen(), canvasAspect: Self.widestAspect())
-  }
-
-  // Hangs a painting the owner chose by name and puts it on the desktop straight away.
-  func addPick(_ candidate: ArtCandidate) async -> String? {
-    let picks = artPicks()
-    do {
-      let id = try await Task.detached(priority: .userInitiated) { try await picks.add(candidate) }.value
-      reload()
-      show(id)
-      refreshNotes()
-      return nil
-    } catch ArtPicks.PickError.tooSmall {
-      return "That scan is too small to fill your screen sharply. Try another result."
-    } catch ArtPicks.PickError.alreadyInLibrary {
-      return "That painting is already in your library."
-    } catch ArtPicks.PickError.unreachable {
-      return "Couldn't reach Wikimedia Commons. Check the connection and try again."
-    } catch {
-      return "That file couldn't be read. Try another result."
-    }
-  }
-
   // Looks up stories and artist birthdays for art that hasn't been checked yet. One job at a
   // time, and never while an art search is writing to the library.
-  private func refreshNotes() {
+  func refreshNotes() {
     guard !isUpdatingNotes, !isFindingArt else { return }
     isUpdatingNotes = true
     let updater = ArtNotesUpdater(notes: ArtNotes(fetcher: WebFetcher()), library: library)
@@ -391,12 +374,17 @@ final class AppModel {
     }
   }
 
-  // On an artist's birthday, one of their paintings goes up instead of the next in rotation.
+  // On an artist's birthday, one of their paintings goes up instead of the next in rotation,
+  // chosen from what the rotation may show (Favourites Only applies).
   private func hangArtOfTheDay() -> Bool {
     let today = Calendar.current.dateComponents([.month, .day], from: .now)
+    let eligible = Set(choices.rotationIDs(from: wallpapers.map(\.id)))
     guard let month = today.month, let day = today.day,
-          let pick = ArtOfTheDay.pick(wallpapers, excluding: state.currentID, month: month, day: day)
+          let pick = ArtOfTheDay.pick(wallpapers.filter { eligible.contains($0.id) }, excluding: state.currentID,
+                                      month: month, day: day)
     else { return false }
+    // Shown today, so the bag doesn't deal it again soon.
+    state.bag.removeAll { $0 == pick.wallpaperID }
     state.currentID = pick.wallpaperID
     state.changedAt = .now
     saveState()
@@ -406,12 +394,12 @@ final class AppModel {
   }
 
   // The widest screen shape, for composed portraits (so no screen crops the painting itself).
-  private static func widestAspect() -> Double {
+  static func widestAspect() -> Double {
     NSScreen.screens.map { $0.frame.width / max(1, $0.frame.height) }.max() ?? 16.0 / 9.0
   }
 
   // Each screen's size in pixels, the largest width and height across them.
-  private static func largestScreen() -> CGSize {
+  static func largestScreen() -> CGSize {
     NSScreen.screens.reduce(CGSize(width: 1, height: 1)) { size, screen in
       let scale = screen.backingScaleFactor
       return CGSize(width: max(size.width, screen.frame.width * scale),

@@ -12,6 +12,17 @@ enum PhoneComposer {
   static let size = CGSize(width: 1290, height: 2796)
   static let feather = 0.15
   static let darkPercentile = 0.3
+  // A kept-whole painting's centre, as a share of the screen height from the bottom: a little
+  // below the middle, clear of the lock screen clock.
+  static let paintingCentre = 0.42
+  // The wall holds the top tone down to this share of the screen, then eases to the bottom tone
+  // by `wallBlendEnd`.
+  static let wallBlendStart = 0.3
+  static let wallBlendEnd = 0.6
+  // The painting is sampled this small to find its edge tones; the top and bottom `edgeRows`
+  // rows of the sample count.
+  static let sampleSize = 64
+  static let edgeRows = 4
 
   static func compose(_ url: URL, keepWhole: Bool) -> Data? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -37,8 +48,7 @@ enum PhoneComposer {
       else { return nil }
       canvas.drawLinearGradient(wall, start: CGPoint(x: 0, y: size.height), end: .zero, options: [])
       let height = size.width * ph / pw
-      // A little below centre, clear of the lock screen clock.
-      let rect = CGRect(x: 0, y: size.height * 0.42 - height / 2, width: size.width, height: height)
+      let rect = CGRect(x: 0, y: size.height * paintingCentre - height / 2, width: size.width, height: height)
       canvas.saveGState()
       canvas.clip(to: rect, mask: mask)
       canvas.draw(painting, in: rect)
@@ -56,7 +66,7 @@ enum PhoneComposer {
   // A dark percentile of the painting's top (or bottom) rows, so a bright detail at the edge
   // doesn't colour the whole wall.
   private static func edgeTone(_ painting: CGImage, top: Bool, space: CGColorSpace) -> CGColor? {
-    let width = 64, height = 64
+    let width = sampleSize, height = sampleSize
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
     let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
       guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
@@ -67,7 +77,7 @@ enum PhoneComposer {
     }
     guard drawn else { return nil }
     // Bitmap rows run top to bottom in memory.
-    let rows = top ? Array(0..<4) : Array((height - 4)..<height)
+    let rows = top ? Array(0..<edgeRows) : Array((height - edgeRows)..<height)
     let colours = rows.flatMap { y in (0..<width).map { x in (0..<3).map { Double(pixels[(y * width + x) * 4 + $0]) } } }
     let sorted = colours.sorted { (0.2126 * $0[0] + 0.7152 * $0[1] + 0.0722 * $0[2]) < (0.2126 * $1[0] + 0.7152 * $1[1] + 0.0722 * $1[2]) }
     let pick = sorted[Int(Double(sorted.count - 1) * darkPercentile)]
@@ -75,7 +85,7 @@ enum PhoneComposer {
   }
 
   private static func gradient(top: CGColor, bottom: CGColor, space: CGColorSpace) -> CGGradient? {
-    CGGradient(colorsSpace: space, colors: [top, top, bottom, bottom] as CFArray, locations: [0, 0.3, 0.6, 1])
+    CGGradient(colorsSpace: space, colors: [top, top, bottom, bottom] as CFArray, locations: [0, wallBlendStart, wallBlendEnd, 1])
   }
 
   // Opaque in the middle, easing to clear over the top and bottom `feather`.

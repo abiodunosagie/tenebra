@@ -12,6 +12,8 @@ struct AddPaintingView: View {
   @State private var searching = false
   @State private var adding: String?
   @State private var note: String?
+  // Counts searches, so an older one that answers late can't replace newer results.
+  @State private var searchNumber = 0
   // Typing goes to the search box from the moment the panel opens.
   @FocusState private var fieldFocused: Bool
 
@@ -69,15 +71,20 @@ struct AddPaintingView: View {
 
   private func search() {
     let query = text
+    searchNumber += 1
+    let number = searchNumber
     searching = true
     note = nil
     Task {
       do {
-        results = try await model.artPicks().search(query)
-        note = results.isEmpty ? "No public-domain scans found. Try the painting's title and the artist's surname." : nil
+        let found = try await model.artPicks().search(query)
+        guard number == searchNumber else { return }
+        results = found
+        note = found.isEmpty ? "No public-domain scans found. Try the painting's title and the artist's surname." : nil
       } catch {
+        guard number == searchNumber else { return }
         results = []
-        note = "Couldn't reach Wikimedia Commons. Check the connection and try again."
+        note = ArtPicks.PickError.unreachable.userMessage
       }
       searching = false
     }

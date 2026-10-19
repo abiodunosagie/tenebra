@@ -190,7 +190,7 @@ struct ArtDiscovery: Sendable {
     for piece in judged.sorted(by: { $0.luminance < $1.luminance }) where added < limit {
       // Already hung (a run that stopped before saving the ledger): nothing to fetch. A folder
       // without a readable meta.json is broken and is replaced.
-      let id = Self.safeID("art-\(piece.candidate.id)")
+      let id = Self.wallpaperID(for: piece.candidate)
       if library.contains(id) { continue }
       try? FileManager.default.removeItem(at: library.folder(for: id))
       guard let full = await download(piece.candidate, kind: .portraits, state: &state) else { continue }
@@ -238,37 +238,27 @@ struct ArtDiscovery: Sendable {
   private func write(light: Downloaded, dark: Downloaded, collection: ArtCollection) throws {
     let lightName = "light.\(light.check.fileExtension)"
     let darkName = "dark.\(dark.check.fileExtension)"
-    try writeFolder(id: Self.wallpaperID(light: light.candidate.id, dark: dark.candidate.id),
-                    files: [lightName: light.data, darkName: dark.data], wallpaper: { id in
-      Wallpaper(id: id, title: collection.name, source: "Art", light: lightName, dark: darkName,
-                credits: .init(light: light.candidate.credit, dark: dark.candidate.credit))
-    })
+    let id = Self.wallpaperID(light: light.candidate.id, dark: dark.candidate.id)
+    try library.install(Wallpaper(id: id, title: collection.name, source: "Art", light: lightName, dark: darkName,
+                                  credits: .init(light: light.candidate.credit, dark: dark.candidate.credit)),
+                        files: [lightName: light.data, darkName: dark.data])
   }
 
   private func writePortrait(_ candidate: ArtCandidate, id: String, image: Data, collection: ArtCollection) throws {
     let name = PortraitComposer.fileName
-    try writeFolder(id: id, files: [name: image], wallpaper: { id in
-      Wallpaper(id: id, title: collection.name, source: "Art", light: name, dark: name,
-                credits: .init(light: candidate.credit, dark: candidate.credit))
-    })
-  }
-
-  // Writes into a scratch folder and moves it into place, so a half-written wallpaper never
-  // shows up in the library.
-  private func writeFolder(id: String, files: [String: Data], wallpaper: (String) -> Wallpaper) throws {
-    let scratch = library.root.appending(path: "\(DynamicHEIC.scratchPrefix)\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: scratch) }
-    for (name, data) in files { try data.write(to: scratch.appending(path: name)) }
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(wallpaper(id)).write(to: scratch.appending(path: WallpaperLibrary.metaFile))
-    try FileManager.default.moveItem(at: scratch, to: library.folder(for: id))
+    try library.install(Wallpaper(id: id, title: collection.name, source: "Art", light: name, dark: name,
+                                  credits: .init(light: candidate.credit, dark: candidate.credit)),
+                        files: [name: image])
   }
 
   // "art-met-437397--smk-KMS9216"; anything but letters, digits and dashes becomes "_".
   static func wallpaperID(light: String, dark: String) -> String {
     safeID("art-\(light)--\(dark)")
+  }
+
+  // A single painting's wallpaper (a composed portrait or an owner's pick): "art-wm-23594212".
+  static func wallpaperID(for candidate: ArtCandidate) -> String {
+    safeID("art-\(candidate.id)")
   }
 
   static func safeID(_ raw: String) -> String {

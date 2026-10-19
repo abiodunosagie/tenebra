@@ -8,10 +8,12 @@ final class ArtNotesTests: XCTestCase {
   }
 
   func testParsers() throws {
-    XCTAssertEqual(try ArtNotes.commonsPainting(fixture("commons-mediainfo"), pageID: "23594212"), "Q2872723")
+    let link = try XCTUnwrap(ArtNotes.commonsPainting(fixture("commons-mediainfo"), pageID: "23594212"))
+    XCTAssertEqual(link.item, "Q2872723")
+    XCTAssertFalse(link.isDepiction)
     XCTAssertEqual(try ArtNotes.enwikiTitle(fixture("wikidata-sitelinks"), item: "Q2872723"),
                    "Self-Portrait with Beret and Turned-Up Collar")
-    XCTAssertEqual(try ArtNotes.firstItemClaim(fixture("wikidata-creator"), property: "P170"), "Q5598")
+    XCTAssertEqual(try ArtNotes.itemClaims(fixture("wikidata-creator"), property: "P170").first, "Q5598")
     XCTAssertEqual(try ArtNotes.dayPreciseDate(fixture("wikidata-born")), "1606-07-15")
     let extract = try XCTUnwrap(ArtNotes.summaryExtract(fixture("wikipedia-summary")))
     XCTAssertTrue(extract.hasPrefix("Self-Portrait with Beret and Turned-Up Collar is a 1659 oil on canvas"))
@@ -38,17 +40,95 @@ final class ArtNotesTests: XCTestCase {
     XCTAssertEqual(ArtNotes.trimmed("Whole text."), "Whole text.")
   }
 
+  private struct Stub: Fetching {
+    let responses: [String: Data]
+    // What a request no response matches gets: a 404 by default.
+    var missing: WebFetcher.FetchError = .status(404)
+    func data(from url: URL, limit: Int) async throws -> Data {
+      guard let key = responses.keys.first(where: { url.absoluteString.contains($0) }) else { throw missing }
+      return responses[key]!
+    }
+  }
+
+  // Ids from remote JSON go into request URLs: only "Q" and digits pass.
+  func testItemIDsAreValidated() {
+    XCTAssertEqual(ArtNotes.validItem("Q5598"), "Q5598")
+    for bad in ["Q", "Q+5", "Q-5", "Q5&action=x", "P170", "q5", "Q５"] {
+      XCTAssertNil(ArtNotes.validItem(bad), bad)
+    }
+    let claims = Data(#"{"claims":{"P170":[{"mainsnak":{"datavalue":{"value":{"id":"Q1&x=y"}}}},{"mainsnak":{"datavalue":{"value":{"id":"Q7"}}}}]}}"#.utf8)
+    XCTAssertEqual(try ArtNotes.itemClaims(claims, property: "P170"), ["Q7"])
+    XCTAssertEqual(ArtNotes.itemID("https://www.wikidata.org/wiki/Q7311573"), "Q7311573")
+    XCTAssertNil(ArtNotes.itemID("https://www.wikidata.org/wiki/Q73x"))
+  }
+
+  func testCreditIDsParse() {
+    XCTAssertEqual(ArtSource.parse("cma-152263")?.source, .cleveland)
+    XCTAssertEqual(ArtSource.parse("cma-152263")?.key, "152263")
+    XCTAssertEqual(ArtSource.parse("wm-23594212")?.source, .wikimedia)
+    XCTAssertNil(ArtSource.parse("xyz-1"))
+    XCTAssertNil(ArtSource.parse("met"))
+  }
+
+  // A source that can't be reached is not an answer: nil, so the painting is looked up again.
+  func testUnreachableSourceIsNotAnAnswer() async throws {
+    for failure in [WebFetcher.FetchError.status(429), .status(503)] {
+      let notes = ArtNotes(fetcher: Stub(responses: [:], missing: failure))
+      let found = await notes.notes(for: Credit(id: "met-1", title: "x", artist: "", date: "", source: "", license: "", page: ""))
+      XCTAssertNil(found)
+    }
+    // Part way down the chain: the Commons file answered, Wikidata did not.
+    let partial = ArtNotes(fetcher: Stub(responses: ["ids=M23594212": try fixture("commons-mediainfo")], missing: .status(429)))
+    let found = await partial.notes(for: Credit(id: "wm-23594212", title: "x", artist: "", date: "", source: "", license: "", page: ""))
+    XCTAssertNil(found)
+  }
+
+  // An unreachable source leaves the painting unchecked, so a later run looks it up again.
+  func testUpdaterOnlyStampsAnswers() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "updater-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let library = WallpaperLibrary(root: root)
+    let credit = Credit(id: "met-1", title: "a", artist: "", date: "", source: "", license: "", page: "")
+    try library.install(Wallpaper(id: "art-met-1", title: "c", source: "Art", light: "p.jpg", dark: "p.jpg",
+                                  credits: .init(light: credit, dark: credit)), files: ["p.jpg": Data("x".utf8)])
+    let offline = ArtNotesUpdater(notes: ArtNotes(fetcher: Stub(responses: [:], missing: .status(503))), library: library)
+    _ = await offline.run()
+    XCTAssertNil(library.wallpaper(id: "art-met-1")?.credits?.light.notesChecked)
+    let answered = ArtNotesUpdater(notes: ArtNotes(fetcher: Stub(responses: [:])), library: library)
+    _ = await answered.run()
+    XCTAssertEqual(library.wallpaper(id: "art-met-1")?.credits?.light.notesChecked, true)
+  }
+
+  // A source that refuses one painting for good (403, oversized) answers "nothing", so that
+  // painting doesn't hold up every lookup after it.
+  func testRefusedPaintingIsAnAnswer() async {
+    for refusal in [WebFetcher.FetchError.status(403), .tooLarge] {
+      let notes = ArtNotes(fetcher: Stub(responses: [:], missing: refusal))
+      let found = await notes.notes(for: Credit(id: "met-1", title: "x", artist: "", date: "", source: "", license: "", page: ""))
+      XCTAssertEqual(found, ArtNotes.Notes())
+    }
+    // A key that isn't a number never reaches a URL.
+    let notes = ArtNotes(fetcher: Stub(responses: [:], missing: .status(503)))
+    let found = await notes.notes(for: Credit(id: "cma-1/../x", title: "x", artist: "", date: "", source: "", license: "", page: ""))
+    XCTAssertEqual(found, ArtNotes.Notes())
+  }
+
+  // A file that only names what it depicts gets a story only when that is a painting.
+  func testDepictedItemMustBeAPainting() async throws {
+    let mediainfo = Data(#"{"entities":{"M9":{"statements":{"P180":[{"mainsnak":{"datavalue":{"value":{"id":"Q5598"}}}}]}}}}"#.utf8)
+    let person = Data(#"{"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q5"}}}}]}}"#.utf8)
+    let notes = ArtNotes(fetcher: Stub(responses: [
+      "ids=M9": mediainfo,
+      "property=P31": person,
+      "props=sitelinks": try fixture("wikidata-sitelinks"),
+      "page/summary/": try fixture("wikipedia-summary"),
+    ]))
+    let found = await notes.notes(for: Credit(id: "wm-9", title: "x", artist: "", date: "", source: "", license: "", page: ""))
+    XCTAssertEqual(found, ArtNotes.Notes())
+  }
+
   // The full Wikimedia chain: Commons file -> painting -> Wikipedia summary, creator -> birthday.
   func testCommonsChainAgainstAStub() async throws {
-    struct Stub: Fetching {
-      let responses: [String: Data]
-      func data(from url: URL, limit: Int) async throws -> Data {
-        guard let key = responses.keys.first(where: { url.absoluteString.contains($0) }) else {
-          throw WebFetcher.FetchError.status(404)
-        }
-        return responses[key]!
-      }
-    }
     let notes = ArtNotes(fetcher: Stub(responses: [
       "ids=M23594212": try fixture("commons-mediainfo"),
       "props=sitelinks": try fixture("wikidata-sitelinks"),
@@ -58,7 +138,8 @@ final class ArtNotesTests: XCTestCase {
     ]))
     let credit = Credit(id: "wm-23594212", title: "Self-Portrait", artist: "Rembrandt", date: "1659",
                         source: "Wikimedia Commons", license: "pd", page: "")
-    let found = await notes.notes(for: credit)
+    let answer = await notes.notes(for: credit)
+    let found = try XCTUnwrap(answer)
     XCTAssertEqual(found.aboutSource, "Wikipedia")
     XCTAssertEqual(found.born, "1606-07-15")
     XCTAssertTrue(found.about?.contains("over 40 self-portraits") == true)

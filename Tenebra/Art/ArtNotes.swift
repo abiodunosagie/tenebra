@@ -23,85 +23,127 @@ struct ArtNotes: Sendable {
   let fetcher: Fetching
   private static let limit = 2 * 1024 * 1024
 
-  func notes(for credit: Credit) async -> Notes {
-    let parts = credit.id.split(separator: "-", maxSplits: 1).map(String.init)
-    guard parts.count == 2 else { return Notes() }
-    switch parts[0] {
-    case ArtSource.cleveland.idPrefix:
-      return await cleveland(parts[1])
-    case ArtSource.met.idPrefix:
-      guard let url = URL(string: "https://collectionapi.metmuseum.org/public/collection/v1/objects/\(parts[1])"),
-            let data = await get(url), let links = try? Self.metWikidata(data)
+  // Nil when a source couldn't be reached (offline, a timeout, a rate limit): the painting is
+  // looked up again later. A source that answered, even with nothing, gives a definite Notes.
+  func notes(for credit: Credit) async -> Notes? {
+    do {
+      return try await lookUp(credit)
+    } catch {
+      return nil
+    }
+  }
+
+  private func lookUp(_ credit: Credit) async throws -> Notes {
+    // Met, Cleveland and Commons keys are numbers; anything else (a hand-edited meta.json) is
+    // never put into a URL.
+    guard let parsed = ArtSource.parse(credit.id),
+          parsed.source == .smk || parsed.key.allSatisfy({ $0.isASCII && $0.isNumber })
+    else { return Notes() }
+    let (source, key) = parsed
+    switch source {
+    case .cleveland:
+      guard let url = URL(string: "https://openaccess-api.clevelandart.org/api/artworks/\(key)"),
+            let data = try await get(url), let text = try? Self.clevelandText(data)
       else { return Notes() }
-      return await wikidata(painting: links.painting, artist: links.artist)
-    case ArtSource.wikimedia.idPrefix:
-      guard let url = URL(string: "https://commons.wikimedia.org/w/api.php?action=wbgetentities&ids=M\(parts[1])&format=json"),
-            let data = await get(url), let painting = try? Self.commonsPainting(data, pageID: parts[1])
+      return Notes(about: text, aboutSource: ArtSource.cleveland.name, born: nil)
+    case .met:
+      guard let url = URL(string: "https://collectionapi.metmuseum.org/public/collection/v1/objects/\(key)"),
+            let data = try await get(url), let links = try? Self.metWikidata(data)
       else { return Notes() }
-      return await wikidata(painting: painting, artist: nil)
-    default:
+      return try await wikidata(painting: links.painting, artist: links.artist)
+    case .wikimedia:
+      guard let url = Self.api("https://commons.wikimedia.org/w/api.php", ["action": "wbgetentities", "ids": "M\(key)"]),
+            let data = try await get(url), let link = try? Self.commonsPainting(data, pageID: key)
+      else { return Notes() }
+      // Something a file depicts may be the sitter or a place, not the painting.
+      if link.isDepiction {
+        let classes = try await claimItems(link.item, property: "P31")
+        guard classes.contains(Self.paintingClass) else { return Notes() }
+      }
+      return try await wikidata(painting: link.item, artist: nil)
+    case .smk:
       return Notes()
     }
   }
 
-  // MARK: Sources
+  // MARK: Wikidata
 
-  private func cleveland(_ id: String) async -> Notes {
-    guard let url = URL(string: "https://openaccess-api.clevelandart.org/api/artworks/\(id)"),
-          let data = await get(url), let text = try? Self.clevelandText(data)
-    else { return Notes() }
-    return Notes(about: text, aboutSource: ArtSource.cleveland.name, born: nil)
-  }
+  // Wikidata's class for a painting (P31 "instance of").
+  static let paintingClass = "Q3305213"
 
-  private func wikidata(painting: String?, artist: String?) async -> Notes {
+  private func wikidata(painting: String?, artist: String?) async throws -> Notes {
     var notes = Notes()
-    if let painting, let title = await enwikiTitle(painting), let extract = await summary(title) {
+    if let painting, let title = try await enwikiTitle(painting), let extract = try await summary(title) {
       notes.about = extract
       notes.aboutSource = "Wikipedia"
     }
     var creator = artist
-    if creator == nil, let painting { creator = await claimItem(painting, property: "P170") }
-    if let creator { notes.born = await birthDate(creator) }
+    if creator == nil, let painting { creator = try await claimItems(painting, property: "P170").first }
+    if let creator { notes.born = try await birthDate(creator) }
     return notes
   }
 
-  private func enwikiTitle(_ item: String) async -> String? {
-    guard let url = URL(string: "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=\(item)&props=sitelinks&sitefilter=enwiki&format=json"),
-          let data = await get(url)
+  private func enwikiTitle(_ item: String) async throws -> String? {
+    guard let url = Self.api(Self.wikidataAPI, ["action": "wbgetentities", "ids": item, "props": "sitelinks", "sitefilter": "enwiki"]),
+          let data = try await get(url)
     else { return nil }
     return try? Self.enwikiTitle(data, item: item)
   }
 
-  private func summary(_ title: String) async -> String? {
+  private func summary(_ title: String) async throws -> String? {
     let path = title.replacingOccurrences(of: " ", with: "_")
       .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? ""
     guard let url = URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/\(path)"),
-          let data = await get(url)
+          let data = try await get(url)
     else { return nil }
     return try? Self.summaryExtract(data)
   }
 
-  private func claimItem(_ item: String, property: String) async -> String? {
-    guard let url = URL(string: "https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=\(item)&property=\(property)&format=json"),
-          let data = await get(url)
-    else { return nil }
-    return try? Self.firstItemClaim(data, property: property)
+  private func claimItems(_ item: String, property: String) async throws -> [String] {
+    guard let url = Self.api(Self.wikidataAPI, ["action": "wbgetclaims", "entity": item, "property": property]),
+          let data = try await get(url)
+    else { return [] }
+    return (try? Self.itemClaims(data, property: property)) ?? []
   }
 
-  private func birthDate(_ person: String) async -> String? {
-    guard let url = URL(string: "https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=\(person)&property=P569&format=json"),
-          let data = await get(url)
+  private func birthDate(_ person: String) async throws -> String? {
+    guard let url = Self.api(Self.wikidataAPI, ["action": "wbgetclaims", "entity": person, "property": "P569"]),
+          let data = try await get(url)
     else { return nil }
     return try? Self.dayPreciseDate(data)
   }
 
-  private func get(_ url: URL) async -> Data? {
+  private static let wikidataAPI = "https://www.wikidata.org/w/api.php"
+
+  // Parameters in name order, so the same lookup is always the same URL.
+  static func api(_ base: String, _ parameters: [String: String]) -> URL? {
+    var components = URLComponents(string: base)
+    components?.queryItems = parameters.merging(["format": "json"]) { first, _ in first }
+      .sorted { $0.key < $1.key }
+      .map { URLQueryItem(name: $0.key, value: $0.value) }
+    return components?.url
+  }
+
+  // Nil when the source answered with nothing usable (no such page, a refused or oversized
+  // response): that is an answer. Throws when it couldn't answer now (offline, a timeout, rate
+  // limited, a server error), so the painting is looked up again later.
+  private func get(_ url: URL) async throws -> Data? {
     do {
       return try await fetcher.data(from: url, limit: Self.limit)
+    } catch let error as WebFetcher.FetchError where !Self.isTransient(error) {
+      if error != .status(404) {
+        Logger.art.error("Notes from \(url.host ?? "", privacy: .public) refused: \(String(describing: error), privacy: .public)")
+      }
+      return nil
     } catch {
       Logger.art.error("Notes from \(url.host ?? "", privacy: .public) failed: \(String(describing: error), privacy: .public)")
-      return nil
+      throw error
     }
+  }
+
+  static func isTransient(_ error: WebFetcher.FetchError) -> Bool {
+    if case let .status(code) = error { return code == 429 || code >= 500 }
+    return false
   }
 
   // MARK: Parsers (shapes read from real responses, saved under TenebraTests/Fixtures)
@@ -123,20 +165,28 @@ struct ArtNotes: Sendable {
   }
 
   static func itemID(_ url: String?) -> String? {
-    guard let last = url?.split(separator: "/").last, last.first == "Q", Int(last.dropFirst()) != nil else { return nil }
-    return String(last)
+    url?.split(separator: "/").last.map(String.init).flatMap(validItem)
+  }
+
+  // "Q" and digits only: ids from remote JSON go into request URLs.
+  static func validItem(_ id: String) -> String? {
+    let digits = id.dropFirst()
+    guard id.first == "Q", !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+    return id
   }
 
   // The painting a Commons file shows: "digital representation of" (P6243), else the first
-  // thing it depicts (P180).
-  static func commonsPainting(_ data: Data, pageID: String) throws -> String? {
+  // thing it depicts (P180), which the caller checks is a painting.
+  static func commonsPainting(_ data: Data, pageID: String) throws -> (item: String, isDepiction: Bool)? {
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
           let entities = root["entities"] as? [String: Any],
           let entity = entities["M\(pageID)"] as? [String: Any],
           let statements = entity["statements"] as? [String: Any]
     else { return nil }
     for property in ["P6243", "P180"] {
-      if let id = (statements[property] as? [[String: Any]])?.lazy.compactMap(itemValue).first { return id }
+      if let id = (statements[property] as? [[String: Any]])?.lazy.compactMap(itemValue).first {
+        return (id, property == "P180")
+      }
     }
     return nil
   }
@@ -157,11 +207,11 @@ struct ArtNotes: Sendable {
     return text.isEmpty ? nil : trimmed(text)
   }
 
-  static func firstItemClaim(_ data: Data, property: String) throws -> String? {
+  static func itemClaims(_ data: Data, property: String) throws -> [String] {
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
           let claims = (root["claims"] as? [String: Any])?[property] as? [[String: Any]]
-    else { return nil }
-    return claims.lazy.compactMap(itemValue).first
+    else { return [] }
+    return claims.compactMap(itemValue)
   }
 
   // The first date of birth given to the day (precision 11): "+1606-07-15T00:00:00Z" -> "1606-07-15".
@@ -180,7 +230,8 @@ struct ArtNotes: Sendable {
   }
 
   private static func itemValue(_ claim: [String: Any]) -> String? {
-    (((claim["mainsnak"] as? [String: Any])?["datavalue"] as? [String: Any])?["value"] as? [String: Any])?["id"] as? String
+    ((((claim["mainsnak"] as? [String: Any])?["datavalue"] as? [String: Any])?["value"] as? [String: Any])?["id"] as? String)
+      .flatMap(validItem)
   }
 
   // Ends a capped text on a full sentence when it was cut.

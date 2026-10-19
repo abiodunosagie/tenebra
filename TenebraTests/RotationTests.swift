@@ -107,5 +107,9 @@ final class RotationTests: XCTestCase {
     XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: [], pool: ["a", "c"], count: 1), ["c"])
     // Only one wallpaper in the library: every screen shows it.
     XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: [], pool: ["a"], count: 2), ["a", "a"])
+    // A bag entry outside the pool (removed, or not a favourite with Favourites Only on) is
+    // skipped, never shown on the other screen.
+    XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: ["x", "c"], pool: ["a", "b", "c"], count: 1), ["c"])
+    XCTAssertEqual(AppModel.upcomingIDs(after: "a", bag: ["x"], pool: ["a", "b"], count: 1), ["b"])
   }
 }

@@ -12,7 +12,19 @@ struct ArtPicks: Sendable {
   let screen: CGSize
   var canvasAspect = 16.0 / 9.0
 
-  enum PickError: Error, Equatable { case unreachable, unreadable, tooSmall, alreadyInLibrary }
+  enum PickError: Error, Equatable {
+    case unreachable, unreadable, tooSmall, alreadyInLibrary
+
+    // What the Add a Painting panel says.
+    var userMessage: String {
+      switch self {
+      case .tooSmall: "That scan is too small to fill your screen sharply. Try another result."
+      case .alreadyInLibrary: "That painting is already in your library."
+      case .unreachable: "Couldn't reach Wikimedia Commons. Check the connection and try again."
+      case .unreadable: "That file couldn't be read. Try another result."
+      }
+    }
+  }
 
   func search(_ text: String) async throws -> [ArtCandidate] {
     let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,18 +35,23 @@ struct ArtPicks: Sendable {
   }
 
   // Commons also holds altered copies marked public domain (pixelated, AI comparisons, memes,
-  // details); only straight scans of the painting are offered.
-  static let alteredMarkers = ["pixelat", "compar", " ai ", "(ai", "ai-generated", "meme", "parody", "detail", "crop"]
+  // details); only straight scans of the painting are offered. Whole words only, so "Memento
+  // mori", "Acropolis", "Aix" or the painter Parodi still pass. "AI" also hides a title or
+  // artist named Ai; none of the public-domain painters is.
+  static let alteredWords: Set<String> = [
+    "ai", "meme", "memes", "crop", "cropped", "parody", "parodies", "comparison", "compared", "compare", "detail", "details",
+  ]
+  static let alteredStems = ["pixelat"]
 
   static func looksLikeThePainting(_ candidate: ArtCandidate) -> Bool {
-    let text = " \(candidate.title) \(candidate.artist) \(candidate.page.lastPathComponent) "
-      .lowercased().replacingOccurrences(of: "_", with: " ")
-    return !alteredMarkers.contains { text.contains($0) }
+    let words = "\(candidate.title) \(candidate.artist) \(candidate.page.lastPathComponent)".lowercased()
+      .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    return !words.contains { word in alteredWords.contains(word) || alteredStems.contains { word.hasPrefix($0) } }
   }
 
   // Downloads, checks and hangs the painting; returns the new wallpaper's id.
   func add(_ candidate: ArtCandidate) async throws -> String {
-    let id = ArtDiscovery.safeID("art-\(candidate.id)")
+    let id = ArtDiscovery.wallpaperID(for: candidate)
     guard !library.contains(id) else { throw PickError.alreadyInLibrary }
     let data: Data
     do { data = try await fetcher.data(from: candidate.image, limit: ArtDiscovery.imageLimit) } catch { throw PickError.unreachable }
@@ -52,16 +69,9 @@ struct ArtPicks: Sendable {
       (name, image) = ("painting.\(check.fileExtension)", data)
     }
 
-    let scratch = library.root.appending(path: "\(DynamicHEIC.scratchPrefix)\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: scratch) }
-    try image.write(to: scratch.appending(path: name))
     let wallpaper = Wallpaper(id: id, title: Self.roomName, source: "Art", light: name, dark: name,
                               credits: .init(light: candidate.credit, dark: candidate.credit))
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(wallpaper).write(to: scratch.appending(path: WallpaperLibrary.metaFile))
-    try FileManager.default.moveItem(at: scratch, to: library.folder(for: id))
+    try library.install(wallpaper, files: [name: image])
     return id
   }
 }

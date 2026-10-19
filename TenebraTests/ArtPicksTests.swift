@@ -77,5 +77,14 @@ final class ArtPicksTests: XCTestCase {
     XCTAssertTrue(ArtPicks.looksLikeThePainting(named("Girl with a Pearl Earring")))
     XCTAssertFalse(ArtPicks.looksLikeThePainting(named("Girl with a Pearl Earring (pixelated)")))
     XCTAssertFalse(ArtPicks.looksLikeThePainting(named("Girl with a Pearl Earring (Compare AI with Iranian art)")))
+    XCTAssertFalse(ArtPicks.looksLikeThePainting(named("Girl with a Pearl Earring, AI-generated")))
+    XCTAssertFalse(ArtPicks.looksLikeThePainting(named("The Night Watch (detail)")))
+    // Words that only contain a marker are real titles.
+    XCTAssertTrue(ArtPicks.looksLikeThePainting(named("Vanitas Still Life, Memento Mori")))
+    XCTAssertTrue(ArtPicks.looksLikeThePainting(named("View of the Acropolis")))
+    XCTAssertTrue(ArtPicks.looksLikeThePainting(named("Mont Sainte-Victoire (Aix-en-Provence)")))
+    XCTAssertTrue(ArtPicks.looksLikeThePainting(named("Saint Michael", artist: "Raphael")))
+    XCTAssertTrue(ArtPicks.looksLikeThePainting(named("Allegory of Spring", artist: "Domenico Parodi")))
+    XCTAssertTrue(ArtPicks.looksLikeThePainting(named("A Detailed View of Delft")))
   }
 }

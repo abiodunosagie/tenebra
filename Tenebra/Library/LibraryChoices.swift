@@ -46,6 +46,15 @@ struct LibraryChoices: Codable, Equatable, Sendable {
     return next
   }
 
+  // The choices once the owner hangs a removed painting again by choosing it: it is back in the
+  // library and the art search may offer it again.
+  func restoring(_ id: String, artID: String) -> LibraryChoices {
+    var next = self
+    next.removed.remove(id)
+    next.removedArt.remove(artID)
+    return next
+  }
+
   func togglingFavourite(_ id: String) -> LibraryChoices {
     var next = self
     if next.favourites.remove(id) == nil { next.favourites.insert(id) }

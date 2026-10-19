@@ -121,4 +121,14 @@ final class LibraryChoicesTests: XCTestCase {
     XCTAssertEqual(library.folder(for: "..").path, "/lib/_")
     XCTAssertEqual(library.folder(for: "a/b").deletingLastPathComponent().path, "/lib")
   }
+
+  // Choosing a removed painting again brings it back for the library and the art search.
+  func testRestoringARemovedPick() {
+    var choices = LibraryChoices()
+    choices.removed = ["art-wm-1", "art-met-2"]
+    choices.removedArt = ["wm-1", "met-2"]
+    let restored = choices.restoring("art-wm-1", artID: "wm-1")
+    XCTAssertEqual(restored.removed, ["art-met-2"])
+    XCTAssertEqual(restored.removedArt, ["met-2"])
+  }
 }

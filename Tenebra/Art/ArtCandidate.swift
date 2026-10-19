@@ -23,6 +23,13 @@ enum ArtSource: String, Codable, CaseIterable, Sendable {
     case .wikimedia: "wm"
     }
   }
+
+  // "cma-152263" is Cleveland's artwork 152263; nil for an id no source made.
+  static func parse(_ id: String) -> (source: ArtSource, key: String)? {
+    let parts = id.split(separator: "-", maxSplits: 1).map(String.init)
+    guard parts.count == 2, let source = allCases.first(where: { $0.idPrefix == parts[0] }) else { return nil }
+    return (source, parts[1])
+  }
 }
 
 // One artwork a source offered, before Tenebra has looked at it.
@@ -63,7 +70,7 @@ struct Credit: Codable, Equatable, Sendable {
   var aboutSource: String? = nil
   // The artist's date of birth, "1606-07-15", for art of the day.
   var born: String? = nil
-  // True once ArtNotes has looked, found or not, so it never asks again.
+  // True once a source answered ArtNotes, found or not, so it never asks again.
   var notesChecked: Bool? = nil
 
   // "Rembrandt, Self-Portrait, 1660" with empty parts left out.

@@ -8,6 +8,7 @@ struct LibraryView: View {
   // The piece on the wall; nil follows whatever is on the desktop.
   @State private var selectedID: String?
   @State private var addingPainting = false
+  @State private var editingShortcuts = false
 
   private var shown: Wallpaper? {
     model.wallpapers.first { $0.id == selectedID } ?? model.current
@@ -55,6 +56,8 @@ struct LibraryView: View {
         .disabled(!model.canAddArt)
       Button("Next Wallpaper") { model.next() }
         .disabled(model.wallpapers.count < 2)
+      Button("Shortcuts…") { editingShortcuts = true }
+        .popover(isPresented: $editingShortcuts, arrowEdge: .bottom) { ShortcutsView() }
     }
     .padding(.horizontal, 24)
     // Clears the traffic lights, since the window draws under its title bar.

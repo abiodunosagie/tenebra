@@ -75,27 +75,50 @@ struct WallpaperLibrary: Sendable {
     url(of: wallpaper, path: dark ? wallpaper.dark : wallpaper.light)
   }
 
+  // Tenebra was called Easel while it was built; scratch folders from then carry this prefix.
+  private static let legacyScratchPrefix = ".easel-"
+  private static let scratchPrefixes = [DynamicHEIC.scratchPrefix, legacyScratchPrefix]
+
+  private static let metaEncoder: JSONEncoder = {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    return encoder
+  }()
+
+  private static func isScratch(_ name: String) -> Bool {
+    scratchPrefixes.contains { name.hasPrefix($0) }
+  }
+
   // Removes the scratch folders a dynamic file build or an art download leaves when Tenebra
-  // quits part way: in the library itself and inside each wallpaper folder.
+  // quits part way (under either name): in the library itself and inside each wallpaper folder.
   func removeScratchFolders() {
     let folders = (try? FileManager.default.contentsOfDirectory(
       at: root, includingPropertiesForKeys: nil, options: [])) ?? []
     for folder in folders {
-      if folder.lastPathComponent.hasPrefix(DynamicHEIC.scratchPrefix) {
+      if Self.isScratch(folder.lastPathComponent) {
         try? FileManager.default.removeItem(at: folder)
         continue
       }
       let items = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-      for item in items where item.hasPrefix(DynamicHEIC.scratchPrefix) {
+      for item in items where Self.isScratch(item) {
         try? FileManager.default.removeItem(at: folder.appending(path: item))
       }
     }
   }
 
+  // Writes a new wallpaper's files and meta.json into a scratch folder, then moves the folder into
+  // place in one step, so the library never sees a half-written wallpaper.
+  func install(_ wallpaper: Wallpaper, files: [String: Data]) throws {
+    let scratch = root.appending(path: "\(DynamicHEIC.scratchPrefix)\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    for (name, data) in files { try data.write(to: scratch.appending(path: name)) }
+    try Self.metaEncoder.encode(wallpaper).write(to: scratch.appending(path: Self.metaFile))
+    try FileManager.default.moveItem(at: scratch, to: folder(for: wallpaper.id))
+  }
+
   // Writes meta.json last, so a half-copied folder never shows up in load().
   func writeMeta(_ wallpaper: Wallpaper) throws {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(wallpaper).write(to: folder(for: wallpaper.id).appending(path: Self.metaFile), options: .atomic)
+    try Self.metaEncoder.encode(wallpaper).write(to: folder(for: wallpaper.id).appending(path: Self.metaFile), options: .atomic)
   }
 }
