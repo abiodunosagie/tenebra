@@ -42,8 +42,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   private func addHeader(to menu: NSMenu) {
     if let current = model.current {
       menu.addItem(label(current.title, bold: true))
-      let version = current.hasDarkVersion ? ", \(model.isDark ? "dark" : "light") version" : ""
-      menu.addItem(label(current.source + version))
+      menu.addItem(label([current.source, model.currentBehaviour].compactMap { $0 }.joined(separator: ", ")))
     } else {
       menu.addItem(label(model.isImporting ? "Building your library…" : "No wallpapers yet", bold: true))
     }
@@ -55,10 +54,25 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   private func addControls(to menu: NSMenu) {
     menu.addItem(action("Next Wallpaper", enabled: model.wallpapers.count > 1) { [model] in model.next() })
     menu.addItem(toggle("Change Every Day", on: model.changesDaily) { [model] in model.setChangesDaily(!model.changesDaily) })
+    menu.addItem(followMenu())
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])
     })
+  }
+
+  private func followMenu() -> NSMenuItem {
+    let submenu = NSMenu()
+    submenu.autoenablesItems = false
+    for mode in FollowMode.allCases {
+      let enabled = mode == .appearance || model.current.map(model.canFollowSun) == true
+      let item = toggle(mode.title, on: model.followMode == mode) { [model] in model.setFollowMode(mode) }
+      item.isEnabled = enabled
+      submenu.addItem(item)
+    }
+    let item = NSMenuItem(title: "Change With", action: nil, keyEquivalent: "")
+    item.submenu = submenu
+    return item
   }
 
   private func addLibrary(to menu: NSMenu) {

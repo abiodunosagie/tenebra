@@ -10,19 +10,24 @@ final class AppModel {
   private enum Key {
     static let rotation = "rotation"
     static let changesDaily = "changesDaily"
-    static let importedSundial = "importedSundial"
+    static let followMode = "followMode"
     static let askedForLogin = "askedForLogin"
   }
 
   private let log = Logger(subsystem: "com.abiodunosagie.Easel", category: "App")
   private let defaults = UserDefaults.standard
   let library = WallpaperLibrary.standard
+  private let dynamicFiles = DynamicFiles(library: WallpaperLibrary.standard)
 
   private(set) var wallpapers: [Wallpaper] = []
   private(set) var isImporting = false
   // One-off status line for the menu (import result, an error); cleared when the menu closes.
   private(set) var message: String?
   private var state = RotationState()
+  // One dynamic file builds at a time (each holds a full day of 5K frames in flight); ones that
+  // failed are not retried until relaunch.
+  private var building: URL?
+  private var failedBuilds: Set<URL> = []
   // Held for the life of the app; AppModel is a singleton that never goes away.
   private var observers: [NSObjectProtocol] = []
   private var appearanceObservation: NSKeyValueObservation?
@@ -32,7 +37,28 @@ final class AppModel {
 
   var isDark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
-  var currentImageURL: URL? { current.map { library.url(of: $0, dark: isDark) } }
+  var followMode: FollowMode {
+    defaults.string(forKey: Key.followMode).flatMap(FollowMode.init) ?? .appearance
+  }
+
+  // The dynamic file once it is built; until then the plain image for the current appearance.
+  var currentImageURL: URL? {
+    guard let current else { return nil }
+    return dynamicFiles.existing(for: current, preferred: followMode) ?? library.url(of: current, dark: isDark)
+  }
+
+  // What the current wallpaper changes with, for the menu. Says nothing until the file is built.
+  var currentBehaviour: String? {
+    guard let current, let job = dynamicFiles.job(for: current, preferred: followMode) else { return nil }
+    let mode = dynamicFiles.mode(for: current, preferred: followMode)
+    if building == job.destination { return "getting ready to change with \(mode.phrase)…" }
+    guard FileManager.default.fileExists(atPath: job.destination.path) else { return nil }
+    return "changes with \(mode.phrase)"
+  }
+
+  func canFollowSun(_ wallpaper: Wallpaper) -> Bool {
+    dynamicFiles.mode(for: wallpaper, preferred: .sun) == .sun
+  }
 
   var changesDaily: Bool { defaults.object(forKey: Key.changesDaily) as? Bool ?? true }
 
@@ -43,6 +69,7 @@ final class AppModel {
 
   func start() {
     loadState()
+    library.removeScratchFolders()
     do {
       try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
     } catch {
@@ -52,9 +79,8 @@ final class AppModel {
     registerForLoginOnce()
     observe()
     tick()
-    if !defaults.bool(forKey: Key.importedSundial) {
-      importSundialScenes()
-    }
+    // Every launch picks up scenes 24 Hour Wallpaper downloaded since.
+    runImport(announce: .newScenesOnly)
   }
 
   // MARK: Rotation
@@ -82,7 +108,13 @@ final class AppModel {
     tick()
   }
 
+  func setFollowMode(_ mode: FollowMode) {
+    defaults.set(mode.rawValue, forKey: Key.followMode)
+    apply()
+  }
+
   func apply() {
+    if let current { buildDynamicFileIfNeeded(for: current) }
     guard let url = currentImageURL else { return }
     let failures = Desktop.apply(url)
     if failures > 0 {
@@ -107,22 +139,58 @@ final class AppModel {
     apply()
   }
 
+  // MARK: Dynamic files
+
+  // Builds the current wallpaper's dynamic file in the background, then puts it on the
+  // desktop. The plain image stays up meanwhile, so the desktop is never blank. When the build
+  // ends, apply() runs again for whatever is current by then, which starts the next build if
+  // the wallpaper changed in the meantime.
+  private func buildDynamicFileIfNeeded(for wallpaper: Wallpaper) {
+    guard building == nil,
+          let job = dynamicFiles.job(for: wallpaper, preferred: followMode),
+          !FileManager.default.fileExists(atPath: job.destination.path),
+          !failedBuilds.contains(job.destination)
+    else { return }
+    building = job.destination
+    let files = dynamicFiles
+    Task {
+      let outcome = await Task.detached(priority: .utility) {
+        Result {
+          try DynamicHEIC.write(frames: job.frames, kind: job.kind, to: job.destination)
+          files.removeStale(keeping: job)
+        }
+      }.value
+      building = nil
+      if case let .failure(error) = outcome {
+        failedBuilds.insert(job.destination)
+        log.error("Building \(job.destination.lastPathComponent, privacy: .public) for \(wallpaper.id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+        message = "Couldn't prepare \(wallpaper.title); showing the plain image."
+      }
+      apply()
+    }
+  }
+
   // MARK: Import
 
+  enum ImportAnnouncement { case everything, newScenesOnly }
+
   func importSundialScenes() {
+    runImport(announce: .everything)
+  }
+
+  // The launch import stays quiet unless it brought in new scenes, so a scene that keeps
+  // failing does not show a message on every launch.
+  private func runImport(announce: ImportAnnouncement) {
     guard !isImporting else { return }
     isImporting = true
-    message = "Importing \(SundialImporter.sourceName) scenes…"
+    if announce == .everything { message = "Importing \(SundialImporter.sourceName) scenes…" }
     let importer = SundialImporter(scenesFolder: SundialImporter.defaultScenesFolder, library: library)
     Task {
       let result = await Task.detached(priority: .utility) { importer.importAll() }.value
       isImporting = false
-      // The automatic import only counts as done once it found scenes; until then every
-      // launch tries again (24 Hour Wallpaper may not have downloaded any yet).
-      if result.imported + result.skipped > 0 {
-        defaults.set(true, forKey: Key.importedSundial)
+      if announce == .everything || result.imported > 0 {
+        message = result.text
       }
-      message = result.text
       tick()
     }
   }

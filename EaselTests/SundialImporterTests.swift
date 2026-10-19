@@ -113,4 +113,45 @@ final class SundialImporterTests: XCTestCase {
     XCTAssertEqual(Summary(imported: 3, skipped: 2, failed: 1).text, "Imported 3 scenes, 2 already in library, 1 failed")
     XCTAssertEqual(Summary(skipped: 9).text, "All 9 scenes already in library")
   }
+
+  func testRecordsEveryFrameInDayOrder() throws {
+    let scenes = temp.appending(path: "Scenes")
+    let frames = scenes.appending(path: "tokyo_24h.sundialScene/images/5120x2880")
+    try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+    for name in ["night_1.heic", "day_2.heic", "day_1.heic", "sunrise_1.heic", "sunset_1.heic", "day_10.heic"] {
+      try Data().write(to: frames.appending(path: name))
+    }
+    let library = WallpaperLibrary(root: temp.appending(path: "Library"))
+    _ = SundialImporter(scenesFolder: scenes, library: library).importAll()
+
+    let wallpaper = try XCTUnwrap(library.load().first)
+    XCTAssertEqual(wallpaper.frames?.map { ($0.path as NSString).lastPathComponent },
+                   ["sunrise_1.heic", "day_1.heic", "day_2.heic", "day_10.heic", "sunset_1.heic", "night_1.heic"])
+    XCTAssertEqual(wallpaper.frames?.map(\.phase), [.sunrise, .day, .day, .day, .sunset, .night])
+    XCTAssertNotNil(SolarPlan.make(frames: wallpaper.frames ?? [], light: wallpaper.light, dark: wallpaper.dark))
+  }
+
+  func testAddsFramesToScenesImportedBeforeFramesExisted() throws {
+    let scenes = temp.appending(path: "Scenes")
+    let frames = scenes.appending(path: "rome_24h.sundialScene/images/5120x2880")
+    try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+    for name in ["day_1.heic", "night_1.heic", "sunset_1.heic"] {
+      try Data().write(to: frames.appending(path: name))
+    }
+    let library = WallpaperLibrary(root: temp.appending(path: "Library"))
+    let importer = SundialImporter(scenesFolder: scenes, library: library)
+    _ = importer.importAll()
+
+    // Rewrite meta.json the way the first version of Easel wrote it, without frames, and with a
+    // title the owner changed by hand.
+    let imported = try XCTUnwrap(library.load().first)
+    let old = Wallpaper(id: imported.id, title: "My Rome", source: imported.source,
+                        light: imported.light, dark: imported.dark)
+    try library.writeMeta(old)
+    XCTAssertNil(library.load().first?.frames)
+
+    XCTAssertEqual(importer.importAll(), SundialImporter.ImportSummary(skipped: 1))
+    XCTAssertEqual(library.load().first?.frames?.count, 3)
+    XCTAssertEqual(library.load().first?.title, "My Rome")
+  }
 }

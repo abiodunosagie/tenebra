@@ -8,6 +8,19 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
   let source: String
   let light: String
   let dark: String
+  // The full day of frames, in time order, when the source has them (24 Hour Wallpaper
+  // scenes). Needed to follow the sun; wallpapers without frames follow light and dark mode.
+  var frames: [Frame]?
+
+  struct Frame: Codable, Equatable, Sendable {
+    let path: String
+    let phase: SunPhase
+  }
 
   var hasDarkVersion: Bool { light != dark }
+}
+
+// The part of the day a 24 Hour Wallpaper frame belongs to, in the order the day runs.
+enum SunPhase: String, Codable, CaseIterable, Sendable {
+  case sunrise, day, sunset, night
 }

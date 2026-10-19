@@ -25,17 +25,34 @@ struct WallpaperLibrary: Sendable {
   func load() -> [Wallpaper] {
     let folders = (try? FileManager.default.contentsOfDirectory(
       at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-    let decoder = JSONDecoder()
     return folders
       .compactMap { folder -> Wallpaper? in
-        guard let data = try? Data(contentsOf: folder.appending(path: Self.metaFile)),
-              let wallpaper = try? decoder.decode(Wallpaper.self, from: data),
-              wallpaper.id == folder.lastPathComponent,
+        guard var wallpaper = wallpaper(id: folder.lastPathComponent),
               [false, true].allSatisfy({ imageIsUsable(url(of: wallpaper, dark: $0), in: folder) })
         else { return nil }
+        // A frame list with any missing or out-of-folder frame is dropped as a whole; the
+        // wallpaper still works, it just can't follow the sun.
+        if let frames = wallpaper.frames,
+           !frames.allSatisfy({ imageIsUsable(url(of: wallpaper, path: $0.path), in: folder) }) {
+          wallpaper.frames = nil
+        }
         return wallpaper
       }
       .sorted { $0.id < $1.id }
+  }
+
+  // The wallpaper described by a folder's meta.json, if it is readable and names that folder.
+  func wallpaper(id: String) -> Wallpaper? {
+    guard let data = try? Data(contentsOf: folder(for: id).appending(path: Self.metaFile)),
+          let wallpaper = try? JSONDecoder().decode(Wallpaper.self, from: data),
+          wallpaper.id == id
+    else { return nil }
+    return wallpaper
+  }
+
+  // A file inside a wallpaper's folder, resolved the same way as its images.
+  func url(of wallpaper: Wallpaper, path: String) -> URL {
+    folder(for: wallpaper.id).appending(path: path)
   }
 
   // An image must exist and stay inside its wallpaper's folder once "../" and symlinks are
@@ -47,7 +64,19 @@ struct WallpaperLibrary: Sendable {
   }
 
   func url(of wallpaper: Wallpaper, dark: Bool) -> URL {
-    folder(for: wallpaper.id).appending(path: dark ? wallpaper.dark : wallpaper.light)
+    url(of: wallpaper, path: dark ? wallpaper.dark : wallpaper.light)
+  }
+
+  // Removes the scratch folders a dynamic file build leaves when Easel quits part way.
+  func removeScratchFolders() {
+    let folders = (try? FileManager.default.contentsOfDirectory(
+      at: root, includingPropertiesForKeys: nil, options: [])) ?? []
+    for folder in folders {
+      let items = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+      for item in items where item.hasPrefix(DynamicHEIC.scratchPrefix) {
+        try? FileManager.default.removeItem(at: folder.appending(path: item))
+      }
+    }
   }
 
   // Writes meta.json last, so a half-copied folder never shows up in load().

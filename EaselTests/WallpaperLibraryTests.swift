@@ -77,4 +77,31 @@ final class WallpaperLibraryTests: XCTestCase {
     try FileManager.default.createSymbolicLink(at: dark, withDestinationURL: outside)
     XCTAssertEqual(library.load(), [])
   }
+
+  func testDropsFramesThatPointOutsideTheFolder() throws {
+    try add("a")
+    var wallpaper = try XCTUnwrap(library.load().first)
+    wallpaper.frames = [.init(path: "light.heic", phase: .day), .init(path: "../../etc/hosts", phase: .night)]
+    try library.writeMeta(wallpaper)
+    let loaded = try XCTUnwrap(library.load().first)
+    XCTAssertNil(loaded.frames)
+    XCTAssertEqual(loaded.light, "light.heic")
+  }
+
+  func testKeepsFramesThatAreAllThere() throws {
+    try add("a")
+    var wallpaper = try XCTUnwrap(library.load().first)
+    wallpaper.frames = [.init(path: "light.heic", phase: .day), .init(path: "dark.heic", phase: .night)]
+    try library.writeMeta(wallpaper)
+    XCTAssertEqual(library.load().first?.frames?.count, 2)
+  }
+
+  func testRemovesLeftoverScratchFolders() throws {
+    try add("a")
+    let scratch = library.folder(for: "a").appending(path: "\(DynamicHEIC.scratchPrefix)123")
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    library.removeScratchFolders()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
+    XCTAssertEqual(library.load().map(\.id), ["a"])
+  }
 }

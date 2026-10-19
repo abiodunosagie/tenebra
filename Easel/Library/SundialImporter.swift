@@ -47,6 +47,7 @@ struct SundialImporter: Sendable {
     for scene in scenes where scene.pathExtension == Self.sceneExtension {
       let id = Self.idPrefix + scene.deletingPathExtension().lastPathComponent
       if library.contains(id) {
+        addFramesIfMissing(id: id, sceneName: scene.lastPathComponent)
         result.skipped += 1
         continue
       }
@@ -65,24 +66,42 @@ struct SundialImporter: Sendable {
   }
 
   private func importScene(_ scene: URL, id: String) throws {
+    let folder = library.folder(for: id)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let copy = folder.appending(path: scene.lastPathComponent)
+    try FileManager.default.copyItem(at: scene, to: copy)
+    try library.writeMeta(makeWallpaper(scene: copy, id: id))
+  }
+
+  // Scenes imported before frames were recorded get them from the copy already in the library.
+  // Only the frames are added; the title and picks already in meta.json are kept.
+  private func addFramesIfMissing(id: String, sceneName: String) {
+    guard var existing = library.wallpaper(id: id), existing.frames == nil else { return }
+    do {
+      existing.frames = try makeWallpaper(scene: library.folder(for: id).appending(path: sceneName), id: id).frames
+      try library.writeMeta(existing)
+    } catch {
+      Self.log.error("Adding frames to \(id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+    }
+  }
+
+  // Reads a scene folder (paths come out relative to the wallpaper folder that holds it).
+  private func makeWallpaper(scene: URL, id: String) throws -> Wallpaper {
     let images = scene.appending(path: "images", directoryHint: .isDirectory)
     let sizes = try FileManager.default.contentsOfDirectory(atPath: images.path)
     guard let size = Self.largestSize(sizes) else { throw ImportError.noFrames }
-    let frames = try FileManager.default.contentsOfDirectory(atPath: images.appending(path: size).path)
-    guard let pick = Self.pickFrames(frames) else { throw ImportError.noFrames }
-
-    let folder = library.folder(for: id)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    try FileManager.default.copyItem(at: scene, to: folder.appending(path: scene.lastPathComponent))
+    let files = try FileManager.default.contentsOfDirectory(atPath: images.appending(path: size).path)
+    guard let pick = Self.pickFrames(files) else { throw ImportError.noFrames }
 
     let base = "\(scene.lastPathComponent)/images/\(size)/"
-    try library.writeMeta(Wallpaper(
+    return Wallpaper(
       id: id,
       title: Self.title(fromSceneName: scene.deletingPathExtension().lastPathComponent),
       source: Self.sourceName,
       light: base + pick.light,
-      dark: base + pick.dark
-    ))
+      dark: base + pick.dark,
+      frames: Self.orderedFrames(files).map { Wallpaper.Frame(path: base + $0.file, phase: $0.phase) }
+    )
   }
 
   // "5120x2880" style folder names; the one with the most pixels wins.
@@ -97,23 +116,34 @@ struct SundialImporter: Sendable {
       .0
   }
 
-  // Light mode gets the middle daytime frame (full daylight, away from sunrise and sunset) and
-  // dark mode the middle night frame. A scene with no night frames uses its light frame for both.
-  static func pickFrames(_ files: [String]) -> (light: String, dark: String)? {
-    func middle(_ phase: String) -> String? {
-      let prefix = phase + "_"
-      let numbered = files.compactMap { file -> (String, Int)? in
+  // A phase's frames ("day_1.heic", "day_2.heic", ...) in number order.
+  static func numbered(_ files: [String], phase: SunPhase) -> [String] {
+    let prefix = phase.rawValue + "_"
+    return files
+      .compactMap { file -> (String, Int)? in
         guard file.hasPrefix(prefix), file.hasSuffix(frameExtension),
               let n = Int(file.dropFirst(prefix.count).dropLast(frameExtension.count))
         else { return nil }
         return (file, n)
       }
       .sorted { $0.1 < $1.1 }
-      guard !numbered.isEmpty else { return nil }
-      return numbered[(numbered.count - 1) / 2].0
+      .map(\.0)
+  }
+
+  // Every frame, in the order the day runs: sunrise, day, sunset, night.
+  static func orderedFrames(_ files: [String]) -> [(file: String, phase: SunPhase)] {
+    SunPhase.allCases.flatMap { phase in numbered(files, phase: phase).map { ($0, phase) } }
+  }
+
+  // Light mode gets the middle daytime frame (full daylight, away from sunrise and sunset) and
+  // dark mode the middle night frame. A scene with no night frames uses its light frame for both.
+  static func pickFrames(_ files: [String]) -> (light: String, dark: String)? {
+    func middle(_ phase: SunPhase) -> String? {
+      let frames = numbered(files, phase: phase)
+      return frames.isEmpty ? nil : frames[(frames.count - 1) / 2]
     }
-    guard let light = middle("day") ?? middle("sunset") ?? middle("sunrise") else { return nil }
-    return (light, middle("night") ?? light)
+    guard let light = middle(.day) ?? middle(.sunset) ?? middle(.sunrise) else { return nil }
+    return (light, middle(.night) ?? light)
   }
 
   // "utah_canyonlands_green-river-overlook_24h" -> "Utah Canyonlands Green River Overlook".
