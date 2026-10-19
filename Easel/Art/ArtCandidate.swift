@@ -64,6 +64,10 @@ struct Credit: Codable, Equatable, Sendable {
     [artist, title, date].filter { !$0.isEmpty }.joined(separator: ", ")
   }
 
+  // The title without a date it repeats ("River Landscape by Moonlight, c. 1650-1659" becomes
+  // "River Landscape by Moonlight"), since the date is always shown next to it.
+  var displayTitle: String { SourceParsers.withoutTrailingDate(title) }
+
   // "Rembrandt, 1660": the line under the title in the menu.
   var byline: String {
     [artist, date].filter { !$0.isEmpty }.joined(separator: ", ")

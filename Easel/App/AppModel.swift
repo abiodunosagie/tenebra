@@ -1,9 +1,12 @@
 import AppKit
+import Observation
 import ServiceManagement
 import os
 
 // Owns the library, the rotation and the triggers that put a picture on the desktop.
+// Observable, so the library window redraws when any of it changes.
 @MainActor
+@Observable
 final class AppModel {
   static let shared = AppModel()
 
@@ -16,25 +19,27 @@ final class AppModel {
     static let askedForLogin = "askedForLogin"
   }
 
-  private let log = Logger(subsystem: "com.abiodunosagie.Easel", category: "App")
+  private let log = Logger.app
   private let defaults = UserDefaults.standard
   let library = WallpaperLibrary.standard
   private let dynamicFiles = DynamicFiles(library: WallpaperLibrary.standard)
+  private let choicesStore = ChoicesStore.standard
 
   private(set) var wallpapers: [Wallpaper] = []
   private(set) var isImporting = false
   private(set) var isFindingArt = false
   // One-off status line for the menu (import result, an error); cleared when the menu closes.
   private(set) var message: String?
+  private(set) var choices = LibraryChoices()
   private var state = RotationState()
   // One dynamic file builds at a time (each holds a full day of 5K frames in flight); ones that
   // failed are not retried until relaunch.
   private var building: URL?
   private var failedBuilds: Set<URL> = []
   // Held for the life of the app; AppModel is a singleton that never goes away.
-  private var observers: [NSObjectProtocol] = []
-  private var appearanceObservation: NSKeyValueObservation?
-  private var timer: Timer?
+  @ObservationIgnored private var observers: [NSObjectProtocol] = []
+  @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
+  @ObservationIgnored private var timer: Timer?
 
   var current: Wallpaper? { wallpapers.first { $0.id == state.currentID } }
 
@@ -77,6 +82,7 @@ final class AppModel {
 
   func start() {
     loadState()
+    choices = choicesStore.load()
     library.removeScratchFolders()
     do {
       try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
@@ -132,8 +138,9 @@ final class AppModel {
   }
 
   // Re-reads the library, so folders added or removed by hand are picked up without a relaunch.
+  // Anything the owner removed stays out, even if its folder could not be moved to the Trash.
   func reload() {
-    wallpapers = library.load()
+    wallpapers = library.load().filter { !choices.removed.contains($0.id) }
   }
 
   // Clears the message only if it is the one the menu showed; one that arrived while the menu
@@ -142,10 +149,64 @@ final class AppModel {
     if message == shown { message = nil }
   }
 
-  private func advance() {
-    state = Rotation.advance(state, ids: wallpapers.map(\.id), now: .now)
+  private func advance(excluding excluded: String? = nil) {
+    let ids = choices.rotationIDs(from: wallpapers.map(\.id)).filter { $0 != excluded }
+    guard !ids.isEmpty else { return }
+    state = Rotation.advance(state, ids: ids, now: .now)
     saveState()
     apply()
+  }
+
+  // MARK: Library window actions
+
+  // Puts a wallpaper on the desktop now; the daily change counts from this moment.
+  func show(_ id: String) {
+    guard wallpapers.contains(where: { $0.id == id }) else { return }
+    state.currentID = id
+    state.changedAt = .now
+    saveState()
+    apply()
+  }
+
+  func toggleFavourite(_ id: String) {
+    guard wallpapers.contains(where: { $0.id == id }) else { return }
+    if choices.favourites.remove(id) == nil { choices.favourites.insert(id) }
+    choicesStore.save(choices)
+  }
+
+  func setFavouritesOnly(_ enabled: Bool) {
+    choices.favouritesOnly = enabled
+    choicesStore.save(choices)
+  }
+
+  // Removes a wallpaper for good: it goes to the Trash (so a slip can be undone from Finder),
+  // the 24 Hour import never copies it back and the art search never fetches its paintings
+  // again. A wallpaper on the desktop is replaced first, so the desktop never points at a file
+  // that has gone.
+  func remove(_ id: String) {
+    guard let wallpaper = wallpapers.first(where: { $0.id == id }) else { return }
+    if state.currentID == id {
+      advance(excluding: id)
+    }
+    choices.removed.insert(id)
+    choices.favourites.remove(id)
+    if let credits = wallpaper.credits {
+      choices.removed.formUnion([credits.light.id, credits.dark.id])
+      let ledger = ArtLedger.standard
+      var ledgerState = ledger.load()
+      ledgerState.reject(credits.light.id)
+      ledgerState.reject(credits.dark.id)
+      ledger.save(ledgerState)
+    }
+    choicesStore.save(choices)
+    NSWorkspace.shared.recycle([library.folder(for: id)]) { [weak self] _, error in
+      Task { @MainActor in
+        if let error {
+          self?.log.error("Moving \(id, privacy: .public) to the Trash failed: \(error.localizedDescription, privacy: .public)")
+        }
+        self?.reload()
+      }
+    }
   }
 
   // MARK: Dynamic files
@@ -252,7 +313,8 @@ final class AppModel {
     guard !isImporting else { return }
     isImporting = true
     if announce == .everything { message = "Importing \(SundialImporter.sourceName) scenes…" }
-    let importer = SundialImporter(scenesFolder: SundialImporter.defaultScenesFolder, library: library)
+    let importer = SundialImporter(
+      scenesFolder: SundialImporter.defaultScenesFolder, library: library, removed: choices.removed)
     Task {
       let result = await Task.detached(priority: .utility) { importer.importAll() }.value
       isImporting = false

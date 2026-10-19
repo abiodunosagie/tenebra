@@ -21,6 +21,8 @@ struct SundialImporter: Sendable {
 
   let scenesFolder: URL
   let library: WallpaperLibrary
+  // Scenes the owner removed in the library window; never imported again.
+  var removed: Set<String> = []
 
   struct ImportSummary: Equatable, Sendable {
     var imported = 0
@@ -46,6 +48,7 @@ struct SundialImporter: Sendable {
       at: scenesFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
     for scene in scenes where scene.pathExtension == Self.sceneExtension {
       let id = Self.idPrefix + scene.deletingPathExtension().lastPathComponent
+      if removed.contains(id) { continue }
       if library.contains(id) {
         addFramesIfMissing(id: id, sceneName: scene.lastPathComponent)
         result.skipped += 1

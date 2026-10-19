@@ -218,6 +218,14 @@ enum SourceParsers {
     return clean(text)
   }
 
+  // Strips a date at the end of a title: ", c. 1650-1659", " (1818)", ", ca. 1825–30".
+  static func withoutTrailingDate(_ title: String) -> String {
+    let pattern = #"[\s,;(]+(c\.|ca\.|circa)?\s*\d{4}(\s*[-–]\s*\d{2,4})?\)?\s*$"#
+    guard let range = title.range(of: pattern, options: .regularExpression), range.lowerBound > title.startIndex
+    else { return title }
+    return String(title[..<range.lowerBound])
+  }
+
   static func firstYear(_ text: String) -> String {
     text.range(of: "\\b\\d{4}\\b", options: .regularExpression).map { String(text[$0]) } ?? text
   }

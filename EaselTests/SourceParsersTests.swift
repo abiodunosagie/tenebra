@@ -141,4 +141,13 @@ final class SourceParsersTests: XCTestCase {
       file: "File:Jan van Huysum - Flowers - Google Art Project.jpg", objectName: nil, artist: "Jan van Huysum"),
       "Flowers")
   }
+
+  func testTrailingDatesLeaveTitles() {
+    XCTAssertEqual(SourceParsers.withoutTrailingDate("River Landscape by Moonlight, c. 1650-1659"), "River Landscape by Moonlight")
+    XCTAssertEqual(SourceParsers.withoutTrailingDate("Wanderer (1818)"), "Wanderer")
+    XCTAssertEqual(SourceParsers.withoutTrailingDate("Children and a Cow, ca. 1635–39"), "Children and a Cow")
+    // A title that is only a year, or has a year inside it, stays.
+    XCTAssertEqual(SourceParsers.withoutTrailingDate("1812"), "1812")
+    XCTAssertEqual(SourceParsers.withoutTrailingDate("The Year 1812 in Moscow"), "The Year 1812 in Moscow")
+  }
 }

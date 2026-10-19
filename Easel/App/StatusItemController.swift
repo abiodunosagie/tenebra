@@ -41,7 +41,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
   private func addHeader(to menu: NSMenu) {
     if let credit = model.currentCredit {
-      menu.addItem(label(credit.title, bold: true))
+      menu.addItem(label(credit.displayTitle, bold: true))
       menu.addItem(label(credit.byline))
       menu.addItem(label([credit.source, model.currentBehaviour].compactMap { $0 }.joined(separator: ", ")))
     } else if let current = model.current {
@@ -56,9 +56,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   }
 
   private func addControls(to menu: NSMenu) {
+    menu.addItem(action("Open Library…") { LibraryWindow.shared.show() })
     menu.addItem(action("Next Wallpaper", enabled: model.wallpapers.count > 1) { [model] in model.next() })
     menu.addItem(toggle("Change Every Day", on: model.changesDaily) { [model] in model.setChangesDaily(!model.changesDaily) })
     menu.addItem(followMenu())
+    let favouritesOnly = toggle("Favourites Only", on: model.choices.favouritesOnly) { [model] in
+      model.setFavouritesOnly(!model.choices.favouritesOnly)
+    }
+    favouritesOnly.isEnabled = !model.choices.favourites.isEmpty
+    menu.addItem(favouritesOnly)
     menu.addItem(action("Show in Finder", enabled: model.currentImageURL != nil) { [model] in
       guard let url = model.currentImageURL else { return }
       NSWorkspace.shared.activateFileViewerSelecting([url])

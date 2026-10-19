@@ -14,6 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     statusItem = StatusItemController(model: AppModel.shared)
     AppModel.shared.start()
   }
+
+  // Opening Easel again (Finder, Spotlight, `open`) shows the library window.
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    LibraryWindow.shared.show()
+    return false
+  }
 }
 
 @main
