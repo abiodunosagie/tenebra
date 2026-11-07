@@ -37,7 +37,7 @@ def video(i):
     if os.path.exists(f"{d}/meta.json"):
         return id
     os.makedirs(d, exist_ok=True)
-    fluted.save_video(v, f"{d}/loop.mp4", 3840, 2160, 40, 24)
+    fluted.save_video(v, f"{d}/loop.mp4", 7680, 4320, 40, 24)
     from PIL import Image
     import numpy as np
     img = fluted.render(v, 7680, 4320, phase=0.0, dark=True, seed=1)   # the loop's first frame
@@ -49,7 +49,7 @@ def video(i):
 if __name__ == "__main__":
     os.makedirs(STAGE, exist_ok=True)
     kind = sys.argv[1]
-    jobs, fn, workers = (range(len(fluted.variants())), still, 10) if kind == "stills" else (fluted.VIDEO_PICKS, video, 6)
+    jobs, fn, workers = (range(len(fluted.variants())), still, 10) if kind == "stills" else (range(len(fluted.variants())), video, 4)
     t = time.time()
     with ProcessPoolExecutor(workers) as ex:
         for id in ex.map(fn, jobs):

@@ -285,23 +285,36 @@ def save_still(v, out_dir, width, height):
             f"{out_dir}/{name}", quality=93, subsampling=0, optimize=True)
 
 
-def save_video(v, path, width, height, seconds, fps):
-    """A seamless loop: the light drifts behind fixed glass, one full cycle over the loop. Encoded
-    as 10-bit HEVC (no banding in the dark gradients), tagged hvc1 so WebKit plays it."""
+def save_video(v, path, width, height, seconds, fps, step=3):
+    """A seamless loop: the light drifts behind fixed glass, one full cycle over the loop, so it
+    moves slowly and evenly. Every `step`-th frame is rendered and the ones between are blended
+    from their neighbours (at this speed the blend is invisible); the last frame blends into the
+    first. Encoded as 10-bit HEVC (no banding in the dark gradients), tagged hvc1 for WebKit."""
     frames = int(seconds * fps)
+    keys = frames // step
     ff = subprocess.Popen([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
         "-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-pix_fmt", "p010le",
-        "-b:v", "16M", "-tag:v", "hvc1", "-movflags", "+faststart", path,
+        "-b:v", "40M", "-maxrate", "60M", "-tag:v", "hvc1", "-movflags", "+faststart", path,
     ], stdin=subprocess.PIPE)
-    for f in range(frames):
-        img = render(v, width, height, phase=f / frames, dark=True, grain=0.0025, seed=f)
+
+    def key(k):
+        return render(v, width, height, phase=(k % keys) / keys, dark=True, grain=0.0025, seed=k)
+
+    def write(img):
         ff.stdin.write(np.clip(img * 65535 + 0.5, 0, 65535).astype("<u2").tobytes())
+
+    first = current = key(0)
+    for k in range(keys):
+        nxt = first if k == keys - 1 else key(k + 1)
+        for j in range(step):
+            a = j / step
+            write(current if j == 0 else current * (1 - a) + nxt * a)
+        current = nxt
     ff.stdin.close()
     if ff.wait() != 0:
         raise SystemExit(f"ffmpeg failed for {path}")
-
 
 if __name__ == "__main__":
     cmd = sys.argv[1]
